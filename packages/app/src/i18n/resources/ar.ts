@@ -253,6 +253,12 @@ export const ar: TranslationResources = {
     sheet: {
       title: "إعدادات الوكيل",
     },
+    team: {
+      title: "الفريق",
+      none: "بلا",
+      selectWithValue: "حدد الفريق ({{value}})",
+      tabLabel: "الفريق {{name}}",
+    },
     hints: {
       thinking: "وضع التفكير",
       model: "تغيير النموذج",

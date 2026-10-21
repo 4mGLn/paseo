@@ -255,6 +255,12 @@ export const es: TranslationResources = {
     sheet: {
       title: "Ajustes del agente",
     },
+    team: {
+      title: "Equipo",
+      none: "Ninguno",
+      selectWithValue: "Seleccionar equipo ({{value}})",
+      tabLabel: "Equipo {{name}}",
+    },
     hints: {
       thinking: "Modo de pensamiento",
       model: "Cambiar modelo",

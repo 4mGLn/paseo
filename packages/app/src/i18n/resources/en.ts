@@ -251,6 +251,12 @@ export const en = {
     sheet: {
       title: "Agent settings",
     },
+    team: {
+      title: "Team",
+      none: "None",
+      selectWithValue: "Select team ({{value}})",
+      tabLabel: "Team {{name}}",
+    },
     hints: {
       thinking: "Thinking mode",
       model: "Change model",

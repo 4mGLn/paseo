@@ -155,6 +155,7 @@ async function submitDraftCreateRequest(input: {
     selectedSystemPrompt: string;
     providerOptions: Record<string, unknown> | undefined;
     metadata: Record<string, JsonValue>;
+    team: string | null;
   };
   hostDisconnectedMessage: string;
   selectModelMessage: string;
@@ -198,6 +199,7 @@ async function submitDraftCreateRequest(input: {
     initialPrompt: text,
     clientMessageId: attempt.clientMessageId,
     ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
+    ...(composerState.team ? { team: composerState.team } : {}),
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
     ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
   };

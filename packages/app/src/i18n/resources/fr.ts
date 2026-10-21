@@ -256,6 +256,12 @@ export const fr: TranslationResources = {
     sheet: {
       title: "Réglages de l'agent",
     },
+    team: {
+      title: "Équipe",
+      none: "Aucune",
+      selectWithValue: "Choisir l’équipe ({{value}})",
+      tabLabel: "Équipe {{name}}",
+    },
     hints: {
       thinking: "Mode de réflexion",
       model: "Changer de modèle",
