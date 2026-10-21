@@ -9,6 +9,7 @@ export interface WorkspaceTabMenuLabels {
   copyResumeCommand: string;
   copyAgentId: string;
   copyTerminalId: string;
+  startGoal: string;
   rename: string;
   closeAbove: string;
   closeBelow: string;
@@ -24,6 +25,7 @@ export const DEFAULT_WORKSPACE_TAB_MENU_LABELS: WorkspaceTabMenuLabels = {
   copyResumeCommand: i18n.t("workspace.tabs.menu.copyResumeCommand"),
   copyAgentId: i18n.t("workspace.tabs.menu.copyAgentId"),
   copyTerminalId: i18n.t("workspace.tabs.menu.copyTerminalId"),
+  startGoal: i18n.t("workspace.tabs.menu.startGoal"),
   rename: i18n.t("workspace.tabs.menu.rename"),
   closeAbove: i18n.t("workspace.tabs.menu.closeAbove"),
   closeBelow: i18n.t("workspace.tabs.menu.closeBelow"),
@@ -47,6 +49,7 @@ export type WorkspaceTabMenuEntry =
         | "arrow-right-to-line"
         | "copy-x"
         | "pencil"
+        | "target"
         | "x";
       hint?: string;
       tooltip?: string;
@@ -80,6 +83,8 @@ interface BuildWorkspaceTabMenuEntriesInput {
   onCopyAgentId: (agentId: string) => Promise<void> | void;
   onCopyTerminalId: (terminalId: string) => Promise<void> | void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
+  /** Absent while the host cannot run goals, which hides the item. */
+  onStartGoal?: (agentId: string) => void;
   onRenameTab: (tab: WorkspaceTabDescriptor) => void;
   onCloseTab: (tabId: string) => Promise<void> | void;
   onCloseTabsBefore: (tabId: string) => Promise<void> | void;
@@ -96,6 +101,7 @@ interface BuildWorkspaceDesktopTabActionsInput {
   onCopyAgentId: (agentId: string) => Promise<void> | void;
   onCopyTerminalId: (terminalId: string) => Promise<void> | void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
+  onStartGoal?: (agentId: string) => void;
   onRenameTab: (tab: WorkspaceTabDescriptor) => void;
   onCloseTab: (tabId: string) => Promise<void> | void;
   onCloseTabsToLeft: (tabId: string) => Promise<void> | void;
@@ -182,6 +188,7 @@ export function buildWorkspaceTabMenuEntries(
     onCopyAgentId,
     onCopyTerminalId,
     onReloadAgent,
+    onStartGoal,
     onRenameTab,
     onCloseTab,
     onCloseTabsBefore,
@@ -238,6 +245,20 @@ export function buildWorkspaceTabMenuEntries(
     entries.push({ kind: "file-actions", key: "file-actions" });
     entries.push({ kind: "file-panel-open-with", key: "file-panel-open-with" });
     entries.push({ kind: "separator", key: "file-separator" });
+  }
+
+  if (tab.target.kind === "agent" && onStartGoal) {
+    const { agentId } = tab.target;
+    entries.push({
+      kind: "item",
+      key: "start-goal",
+      label: labels.startGoal,
+      icon: "target",
+      testID: `${menuTestIDBase}-start-goal`,
+      onSelect: () => {
+        onStartGoal(agentId);
+      },
+    });
   }
 
   if (tab.target.kind === "agent" || tab.target.kind === "terminal") {
@@ -334,6 +355,7 @@ export function buildWorkspaceDesktopTabActions(
       onCopyAgentId: input.onCopyAgentId,
       onCopyTerminalId: input.onCopyTerminalId,
       onReloadAgent: input.onReloadAgent,
+      onStartGoal: input.onStartGoal,
       onRenameTab: input.onRenameTab,
       onCloseTab: input.onCloseTab,
       onCloseTabsBefore: input.onCloseTabsToLeft,
