@@ -17,6 +17,7 @@ import { DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.j
 import { ConnectedHosts } from "./connected-hosts/index.js";
 import type { TunnelManager } from "./tunnels/index.js";
 import type { GoalService } from "./goal/goal-service.js";
+import { GoalUpdatePublisher } from "./goal/goal-update-publisher.js";
 import { stat } from "node:fs/promises";
 import {
   createWorkspaceBaseBranchService,
@@ -626,6 +627,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly workspaceBaseBranch: WorkspaceBaseBranchService;
   private readonly workspaceLabelService: WorkspaceLabelService | null;
   private readonly goalService: GoalService | undefined;
+  private readonly goalUpdates: GoalUpdatePublisher | null;
   private readonly scheduleService: ScheduleService;
   private readonly checkoutDiffManager: CheckoutDiffManager;
   private readonly github: ForgeService;
@@ -844,6 +846,7 @@ export class VoiceAssistantWebSocketServer {
     this.workspaceRegistry = workspaceRegistry ?? createNoopWorkspaceRegistry();
     this.workspaceLabelService = workspaceLabelService ?? null;
     this.goalService = goalService;
+    this.goalUpdates = this.createGoalUpdatePublisher(goalService);
     const requiredServices = requireWebSocketServices({
       scheduleService,
       checkoutDiffManager,
@@ -1133,6 +1136,21 @@ export class VoiceAssistantWebSocketServer {
     this.sendMessageToSockets(this.sessions.keys(), message);
   }
 
+  /** Sessions deliver goal.update only to connections that subscribed to it. */
+  private createGoalUpdatePublisher(
+    goalService: GoalService | undefined,
+  ): GoalUpdatePublisher | null {
+    if (!goalService) return null;
+    return new GoalUpdatePublisher({
+      subscribe: (listener) => goalService.subscribe(listener),
+      publish: (goal) => {
+        for (const session of this.listSessions()) {
+          session.publish({ type: "goal.update", payload: { goal } });
+        }
+      },
+    });
+  }
+
   public listSessions(): Session[] {
     return Array.from(
       new Set(
@@ -1260,6 +1278,7 @@ export class VoiceAssistantWebSocketServer {
   public async close(): Promise<void> {
     this.prepareForShutdown();
     this.networkTunnel.close();
+    this.goalUpdates?.stop();
     await this.agentMessages.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
@@ -2169,7 +2188,15 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(workspaceLabels): added in v0.5.0, remove after 2027-08-14.
         ...(this.workspaceLabelService ? { workspaceLabels: true } : {}),
         terminalCollection: true,
-        ...(this.goalService ? { goals: true, goalControls: true } : {}),
+        ...(this.goalService
+          ? {
+              goals: true,
+              goalControls: true,
+              goalBudgets: true,
+              goalUpdates: true,
+              goalAcknowledge: true,
+            }
+          : {}),
         // COMPAT(workspaceSetupRun): added in v0.7.3, remove gate after 2027-09-02.
         workspaceSetupRun: true,
         workspaceSetupObservation: true,
