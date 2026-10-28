@@ -1746,6 +1746,7 @@ async function assemblePaseoDaemon({
     terminalManager,
     getDaemonTcpPort: () => (boundListenTarget?.type === "tcp" ? boundListenTarget.port : null),
     scheduleService,
+    goalService,
     providerSnapshotManager,
     daemonConfigStore,
     github,
