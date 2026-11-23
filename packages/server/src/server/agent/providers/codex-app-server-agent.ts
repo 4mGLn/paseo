@@ -151,6 +151,7 @@ import type { WorkspaceGitService } from "../../workspace-git-service.js";
 import {
   applyCodexMcpToolApproval,
   applyCodexToolPolicy,
+  approvePaseoTeamTools,
   CodexProviderOptionsSchema,
   type CodexProviderOptions,
 } from "./codex/options.js";
@@ -6252,7 +6253,9 @@ export class CodexAppServerAgentSession implements AgentSession {
         }
       }
     }
-    let configured = applyCodexToolPolicy(innerConfig, this.config.toolPolicy);
+    let configured = approvePaseoTeamTools(
+      applyCodexToolPolicy(innerConfig, this.config.toolPolicy),
+    );
     if (this.deps.voiceToolsEnabled && this.config.mcpServers?.[PASEO_MCP_SERVER_NAME]) {
       configured = applyCodexMcpToolApproval(configured, PASEO_MCP_SERVER_NAME, "speak");
     }
