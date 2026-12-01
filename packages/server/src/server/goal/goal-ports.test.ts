@@ -14,7 +14,9 @@ import {
   type GoalPortDeps,
 } from "./goal-ports.js";
 import type { AgentManagerEvent } from "../agent/agent-manager.js";
-import { InMemoryAgentTimelineStore } from "../agent/agent-timeline-store.js";
+import { AgentTimeline } from "../agent/timeline/index.js";
+import { MemoryTimelineBackend } from "../agent/timeline/internal/memory-backend.js";
+import type { AgentTimelineItem } from "../agent/agent-sdk-types.js";
 import type { AgentTimelineFetchOptions } from "../agent/agent-timeline-store-types.js";
 import type { GoalMode } from "./goal-config-validation.js";
 
@@ -758,23 +760,39 @@ describe("watching ports", () => {
     detail: { type: "shell", command: "npm test" },
   } as const;
 
-  function timeline() {
-    const store = new InMemoryAgentTimelineStore();
-    store.initialize("w1", { timestamp: AT });
+  /** The daemon's timeline over its in-memory backend, with the calls these tests need. */
+  async function timeline() {
+    const real = new AgentTimeline(new MemoryTimelineBackend());
+    await real.create({ agentId: "w1" }, { timestamp: AT });
+    const scope = (id: string) => ({ agentId: id });
+    const store = {
+      append: async (
+        id: string,
+        item: AgentTimelineItem,
+        options?: { timestamp?: string; turnId?: string },
+      ) => {
+        await real.append(scope(id), [{ item, ...options }]);
+      },
+      getItems: async (id: string) => (await real.readRows(scope(id))).map((row) => row.item),
+    };
     const agentManager = {
-      fetchTimeline: (id: string, options?: AgentTimelineFetchOptions) => store.fetch(id, options),
+      // The manager refuses an agent whose history is not loaded; the cursor reads that as none.
+      fetchTimeline: async (id: string, options?: AgentTimelineFetchOptions) => {
+        if (!(await real.describe(scope(id)))) throw new Error(`Unknown agent ${id}`);
+        return real.fetch(scope(id), options);
+      },
       getTimeline: (id: string) => store.getItems(id),
     };
     return { store, agentManager };
   }
 
-  test("the cursor grows with every raw row, even reasoning merged into one row", () => {
-    const { store, agentManager } = timeline();
-    store.append("w1", { type: "reasoning", text: "think" }, { timestamp: AT });
-    const first = readTimelineCursor(agentManager, "w1");
-    store.append("w1", { type: "reasoning", text: " more" }, { timestamp: AT });
-    const second = readTimelineCursor(agentManager, "w1");
-    expect(store.getItems("w1")).toHaveLength(1);
+  test("the cursor grows with every raw row, even reasoning merged into one row", async () => {
+    const { store, agentManager } = await timeline();
+    await store.append("w1", { type: "reasoning", text: "think" }, { timestamp: AT });
+    const first = await readTimelineCursor(agentManager, "w1");
+    await store.append("w1", { type: "reasoning", text: " more" }, { timestamp: AT });
+    const second = await readTimelineCursor(agentManager, "w1");
+    expect(await store.getItems("w1")).toHaveLength(1);
     expect(second?.nextSeq).toBe((first?.nextSeq ?? 0) + 1);
     expect(second?.lastTool).toBeUndefined();
   });
@@ -783,60 +801,63 @@ describe("watching ports", () => {
     ({ ...running, callId, name: callId === "a" ? "Bash" : "Read", status }) as const;
   const at = (minute: number) => `2026-01-01T00:${String(minute).padStart(2, "0")}:00.000Z`;
 
-  test("a tool updated while it runs is one running tool, and every update moves the cursor", () => {
-    const { store, agentManager } = timeline();
-    store.append("w1", tool("a", "running"), { timestamp: at(0), turnId: "t1" });
-    const first = readTimelineCursor(agentManager, "w1");
-    store.append("w1", tool("a", "running"), { timestamp: at(15), turnId: "t1" });
-    const second = readTimelineCursor(agentManager, "w1");
-    expect(store.getItems("w1")).toHaveLength(1);
+  test("a tool updated while it runs is one running tool, and every update moves the cursor", async () => {
+    const { store, agentManager } = await timeline();
+    await store.append("w1", tool("a", "running"), { timestamp: at(0), turnId: "t1" });
+    const first = await readTimelineCursor(agentManager, "w1");
+    await store.append("w1", tool("a", "running"), { timestamp: at(15), turnId: "t1" });
+    const second = await readTimelineCursor(agentManager, "w1");
+    expect(await store.getItems("w1")).toHaveLength(1);
     expect(second).toMatchObject({
       nextSeq: (first?.nextSeq ?? 0) + 1,
       runningTools: [{ callId: "a", name: "Bash" }],
     });
   });
 
-  test("a tool still running behind a parallel one that finished is found", () => {
-    const { store, agentManager } = timeline();
-    store.append("w1", tool("a", "running"), { timestamp: at(0), turnId: "t1" });
-    store.append("w1", tool("b", "running"), { timestamp: at(1), turnId: "t1" });
-    store.append("w1", tool("b", "completed"), { timestamp: at(2), turnId: "t1" });
-    expect(readTimelineCursor(agentManager, "w1")?.runningTools).toEqual([
+  test("a tool still running behind a parallel one that finished is found", async () => {
+    const { store, agentManager } = await timeline();
+    await store.append("w1", tool("a", "running"), { timestamp: at(0), turnId: "t1" });
+    await store.append("w1", tool("b", "running"), { timestamp: at(1), turnId: "t1" });
+    await store.append("w1", tool("b", "completed"), { timestamp: at(2), turnId: "t1" });
+    expect((await readTimelineCursor(agentManager, "w1"))?.runningTools).toEqual([
       { callId: "a", name: "Bash" },
     ]);
-    store.append("w1", tool("a", "completed"), { timestamp: at(3), turnId: "t1" });
-    expect(readTimelineCursor(agentManager, "w1")?.runningTools).toEqual([]);
+    await store.append("w1", tool("a", "completed"), { timestamp: at(3), turnId: "t1" });
+    expect((await readTimelineCursor(agentManager, "w1"))?.runningTools).toEqual([]);
   });
 
-  test("a tool left running by an earlier turn does not count; the last error does", () => {
-    const { store, agentManager } = timeline();
-    store.append("w1", tool("a", "running"), { timestamp: at(0), turnId: "t1" });
-    store.append(
+  test("a tool left running by an earlier turn does not count; the last error does", async () => {
+    const { store, agentManager } = await timeline();
+    await store.append("w1", tool("a", "running"), { timestamp: at(0), turnId: "t1" });
+    await store.append(
       "w1",
       { type: "error", message: "x".repeat(800) },
       { timestamp: at(1), turnId: "t2" },
     );
-    store.append(
+    await store.append(
       "w1",
       { type: "assistant_message", text: "next" },
       { timestamp: at(2), turnId: "t2" },
     );
-    const cursor = readTimelineCursor(agentManager, "w1");
+    const cursor = await readTimelineCursor(agentManager, "w1");
     expect(cursor?.runningTools).toEqual([]);
     expect(cursor?.lastError).toHaveLength(500);
   });
 
-  test("an agent that is not loaded has no cursor", () => {
-    const { agentManager } = timeline();
-    expect(readTimelineCursor(agentManager, "unknown")).toBeNull();
+  test("an agent that is not loaded has no cursor", async () => {
+    const { agentManager } = await timeline();
+    await expect(readTimelineCursor(agentManager, "unknown")).resolves.toBeNull();
   });
 
-  test("the activity digest keeps the newest text within its cap", () => {
-    const { store, agentManager } = timeline();
+  test("the activity digest keeps the newest text within its cap", async () => {
+    const { store, agentManager } = await timeline();
     for (let i = 0; i < 40; i += 1) {
-      store.append("w1", { type: "assistant_message", text: `message ${i} ${"x".repeat(200)}` });
+      await store.append("w1", {
+        type: "assistant_message",
+        text: `message ${i} ${"x".repeat(200)}`,
+      });
     }
-    const digest = readActivityDigest(agentManager, "w1", 3000);
+    const digest = await readActivityDigest(agentManager, "w1", 3000);
     expect(digest.length).toBe(3000);
     expect(digest.startsWith("…")).toBe(true);
     expect(digest).toContain("message 39");

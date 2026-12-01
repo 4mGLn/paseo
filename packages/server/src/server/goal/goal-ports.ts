@@ -499,13 +499,16 @@ const LAST_ERROR_CHARS = 500;
  * turn (several may run at once, and a finished one can come after a running one), and the last
  * error. Null for an agent not loaded.
  */
-export function readTimelineCursor(
+export async function readTimelineCursor(
   agentManager: Pick<AgentManager, "fetchTimeline">,
   agentId: string,
-): TimelineCursor | null {
-  let fetched: ReturnType<AgentManager["fetchTimeline"]>;
+): Promise<TimelineCursor | null> {
+  let fetched: Awaited<ReturnType<AgentManager["fetchTimeline"]>>;
   try {
-    fetched = agentManager.fetchTimeline(agentId, { direction: "tail", limit: CURSOR_TAIL_ROWS });
+    fetched = await agentManager.fetchTimeline(agentId, {
+      direction: "tail",
+      limit: CURSOR_TAIL_ROWS,
+    });
   } catch {
     return null;
   }
@@ -528,12 +531,12 @@ export function readTimelineCursor(
 }
 
 /** The agent's curated recent activity, the newest kept when cut to `maxChars`. */
-export function readActivityDigest(
+export async function readActivityDigest(
   agentManager: Pick<AgentManager, "getTimeline">,
   agentId: string,
   maxChars: number,
-): string {
-  const { content } = summarizeAgentActivity(agentManager.getTimeline(agentId), 30);
+): Promise<string> {
+  const { content } = summarizeAgentActivity(await agentManager.getTimeline(agentId), 30);
   return content.length <= maxChars ? content : `…${content.slice(content.length - maxChars + 1)}`;
 }
 

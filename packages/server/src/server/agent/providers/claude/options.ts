@@ -100,9 +100,9 @@ export type ClaudeProviderOptions = z.infer<typeof ClaudeProviderOptionsSchema>;
  */
 export function allowPaseoTeamTools(
   options: ClaudeProviderOptions,
-  hasPaseoServer: boolean,
+  mcpServers: Record<string, unknown> | undefined,
 ): ClaudeProviderOptions {
-  if (!hasPaseoServer) return options;
+  if (mcpServers?.[PASEO_MCP_SERVER_NAME] === undefined) return options;
   const allowedTools = Array.isArray(options.allowedTools)
     ? options.allowedTools.filter((tool): tool is string => typeof tool === "string")
     : [];

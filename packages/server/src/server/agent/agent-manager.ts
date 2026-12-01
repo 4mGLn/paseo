@@ -5067,7 +5067,7 @@ export class AgentManager {
     agent: ActiveManagedAgent,
     expectedTurnId: string,
     prompt: AgentPromptInput,
-    options?: AgentSteerOptions,
+    options?: AgentPromptSteerOptions,
   ): Promise<SteerResult> {
     if (!agent.session.steerActiveTurn) {
       return { status: "unavailable" };
@@ -5078,7 +5078,7 @@ export class AgentManager {
         return { status: "unavailable" as const };
       }
       const admission = await agent.session.steerActiveTurn(prompt, {
-        ...options,
+        ...toProviderSteerOptions(options),
         expectedTurnId,
       });
       if (admission.status === "accepted") {
@@ -5088,6 +5088,7 @@ export class AgentManager {
           options?.clientMessageId,
           expectedTurnId,
           admission.providerMessageId,
+          options?.uploadedImages,
         );
       }
       return admission;

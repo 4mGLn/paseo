@@ -34,6 +34,12 @@ import {
 } from "./codex-app-server-agent.js";
 import { AgentTimeline, type TimelineEntry } from "../timeline/index.js";
 
+/** What the injected Paseo server gets so team messaging never asks for approval. */
+const TEAM_TOOL_APPROVALS = {
+  send_team_message: { approval_mode: "approve" },
+  list_team_members: { approval_mode: "approve" },
+};
+
 describe("mapCodexPlanUpdateToTodo", () => {
   test("preserves checklist progress without creating a plan card", () => {
     expect(
@@ -1822,6 +1828,7 @@ describe("Codex app-server provider", () => {
       expect(startConfig).toEqual({
         "mcp_servers.paseo": {
           url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+          tools: TEAM_TOOL_APPROVALS,
         },
         "mcp_servers.plugin-tool": {
           command: "node",
@@ -1873,6 +1880,8 @@ describe("Codex app-server provider", () => {
         mcp_servers: {
           paseo: {
             url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+            // The team messaging tools are approved on the injected Paseo server.
+            tools: TEAM_TOOL_APPROVALS,
           },
           "my.dotted": {
             url: "http://127.0.0.1:8080/mcp",
@@ -1906,7 +1915,7 @@ describe("Codex app-server provider", () => {
       expect(startConfig).toEqual({
         "mcp_servers.paseo": {
           url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
-          tools: { speak: { approval_mode: "approve" } },
+          tools: { ...TEAM_TOOL_APPROVALS, speak: { approval_mode: "approve" } },
         },
       });
       expect(startConfig).not.toHaveProperty("mcp_servers");
@@ -1984,20 +1993,22 @@ describe("Codex app-server provider", () => {
     const turnStart = request.mock.calls.find(([method]) => method === "turn/start")?.[1];
     expect(turnStart).toMatchObject({
       config: {
-        mcp_servers: {
-          paseo: {
-            tools: {
-              send_team_message: { approval_mode: "approve" },
-              list_team_members: { approval_mode: "approve" },
-            },
+        "mcp_servers.paseo": {
+          tools: {
+            send_team_message: { approval_mode: "approve" },
+            list_team_members: { approval_mode: "approve" },
           },
         },
       },
     });
     // Nothing limits the server to those tools, and no other tool is approved.
-    expect(turnStart).not.toHaveProperty("config.mcp_servers.paseo.enabled_tools");
-    expect(turnStart).not.toHaveProperty("config.mcp_servers.paseo.default_tools_approval_mode");
-    expect(turnStart).not.toHaveProperty("config.mcp_servers.paseo.tools.create_agent");
+    expect(turnStart).not.toHaveProperty(["config", "mcp_servers.paseo", "enabled_tools"]);
+    expect(turnStart).not.toHaveProperty([
+      "config",
+      "mcp_servers.paseo",
+      "default_tools_approval_mode",
+    ]);
+    expect(turnStart).not.toHaveProperty(["config", "mcp_servers.paseo", "tools", "create_agent"]);
   });
 
   test("passes ephemeral: true to thread/start when constructed as ephemeral", async () => {

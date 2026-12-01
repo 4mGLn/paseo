@@ -8506,7 +8506,7 @@ describe("wait_for_agent", () => {
       options?: { signal?: AbortSignal },
     ): Promise<{ structured: LooseStructuredContent; isError: boolean; text: string }>;
     createAgent(labels?: Record<string, string>): Promise<string>;
-    parentNotifications(marker: string): string[];
+    parentNotifications(marker: string): Promise<string[]>;
     subscribeParent(): Promise<void>;
     cleanup(): Promise<void>;
   }
@@ -8584,11 +8584,16 @@ describe("wait_for_agent", () => {
           .get(server)!
           .register({ childAgentId: childId, callerAgentId: parent.id });
       },
-      parentNotifications(marker) {
-        // Notifications land in the caller's timeline as agent_message tool calls.
-        return agentManager
-          .getTimeline(parent.id)
-          .filter((item) => item.type === "tool_call" && item.name === "agent_message")
+      async parentNotifications(marker) {
+        // Each notification lands in the caller's timeline as its own tool call.
+        const notificationTools = new Set([
+          "agent_finished",
+          "agent_errored",
+          "agent_needs_permission",
+          "agent_closed",
+        ]);
+        return (await agentManager.getTimeline(parent.id))
+          .filter((item) => item.type === "tool_call" && notificationTools.has(item.name))
           .map((item) => JSON.stringify(item))
           .filter((text) => text.includes(marker));
       },
@@ -8823,12 +8828,12 @@ describe("wait_for_agent", () => {
       // One observer sends notifications in order, so once "finished" arrives the
       // permission notification has either been sent or dropped.
       await vi.waitFor(
-        () => {
-          expect(scenario.parentNotifications("finished.")).not.toHaveLength(0);
+        async () => {
+          expect(await scenario.parentNotifications("finished.")).not.toHaveLength(0);
         },
         { timeout: 10_000 },
       );
-      expect(scenario.parentNotifications("needs permission.")).toEqual([]);
+      expect(await scenario.parentNotifications("needs permission.")).toEqual([]);
     } finally {
       await scenario.cleanup();
     }
@@ -8847,12 +8852,12 @@ describe("wait_for_agent", () => {
       await scenario.startChildTurn("respond with exactly: unwaited answer");
       await scenario.subscribeParent();
       await vi.waitFor(
-        () => {
-          expect(scenario.parentNotifications("finished.")).toHaveLength(1);
+        async () => {
+          expect(await scenario.parentNotifications("finished.")).toHaveLength(1);
         },
         { timeout: 10_000 },
       );
-      const [notification] = scenario.parentNotifications("finished.");
+      const [notification] = await scenario.parentNotifications("finished.");
       expect(notification).toContain("unwaited answer");
     } finally {
       await scenario.cleanup();
@@ -8965,9 +8970,8 @@ describe("team peer messaging tools", () => {
     };
   }
 
-  function agentMessages(agentManager: AgentManager, agentId: string): string[] {
-    return agentManager
-      .getTimeline(agentId)
+  async function agentMessages(agentManager: AgentManager, agentId: string): Promise<string[]> {
+    return (await agentManager.getTimeline(agentId))
       .filter((item) => item.type === "tool_call" && item.name === "agent_message")
       .map((item) => JSON.stringify(item));
   }
@@ -9054,10 +9058,10 @@ describe("team peer messaging tools", () => {
         agentId: reviewer,
         disposition: "turn_started",
       });
-      await vi.waitFor(() => {
-        expect(agentMessages(scenario.agentManager, reviewer)).toHaveLength(1);
+      await vi.waitFor(async () => {
+        expect(await agentMessages(scenario.agentManager, reviewer)).toHaveLength(1);
       });
-      const [delivered] = agentMessages(scenario.agentManager, reviewer);
+      const [delivered] = await agentMessages(scenario.agentManager, reviewer);
       expect(delivered).toContain(`"id":"${implementer}"`);
       expect(delivered).toContain(
         `Message from Implementer (implementer) [agent ${implementer}]:\\n\\nPlease review src/feature.ts`,
@@ -9147,7 +9151,7 @@ describe("team peer messaging tools", () => {
         expect(result.isError).toBe(true);
         expect(result.text).toContain(expected);
       }
-      expect(agentMessages(scenario.agentManager, otherHelper)).toEqual([]);
+      expect(await agentMessages(scenario.agentManager, otherHelper)).toEqual([]);
     } finally {
       await scenario.cleanup();
     }
@@ -9194,7 +9198,7 @@ describe("team peer messaging tools", () => {
         expect(result.isError).toBe(true);
         expect(result.text).toContain("message");
       }
-      expect(agentMessages(scenario.agentManager, reviewer)).toEqual([]);
+      expect(await agentMessages(scenario.agentManager, reviewer)).toEqual([]);
     } finally {
       await scenario.cleanup();
     }
@@ -9326,7 +9330,7 @@ describe("agent-scoped label and prompt ownership", () => {
       name: string,
       args: Record<string, unknown>,
     ): Promise<ToolCallResult>;
-    agentMessages(agentId: string): string[];
+    agentMessages(agentId: string): Promise<string[]>;
     cleanup(): Promise<void>;
   }
 
@@ -9382,9 +9386,8 @@ describe("agent-scoped label and prompt ownership", () => {
           text: content.map((block) => block.text ?? "").join("\n"),
         };
       },
-      agentMessages(agentId) {
-        return agentManager
-          .getTimeline(agentId)
+      async agentMessages(agentId) {
+        return (await agentManager.getTimeline(agentId))
           .filter((item) => item.type === "tool_call" && item.name === "agent_message")
           .map((item) => JSON.stringify(item));
       },
@@ -9557,7 +9560,7 @@ describe("agent-scoped label and prompt ownership", () => {
         expect(result.text).not.toContain("send_team_message");
       }
       for (const agentId of [siblingId, outsiderId, childId]) {
-        expect(scenario.agentManager.getTimeline(agentId)).toEqual([]);
+        expect(await scenario.agentManager.getTimeline(agentId)).toEqual([]);
       }
     } finally {
       await scenario.cleanup();

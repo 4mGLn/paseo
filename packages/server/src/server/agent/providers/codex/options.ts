@@ -84,24 +84,16 @@ function withCodexToolApprovals(
 }
 
 /**
- * Approves Paseo's team messaging tools in Codex's own MCP config. Unlike a tool policy this does
- * not set `enabled_tools`, so the server keeps every other tool, and each of those keeps its
- * approval mode.
+ * Approves Paseo's team messaging tools in Codex's own MCP config, in either shape the config
+ * takes. The server keeps every other tool, and each of those keeps its approval mode.
  */
 export function approvePaseoTeamTools(config: Record<string, unknown>): Record<string, unknown> {
-  const mcpServers = readRecord(config.mcp_servers);
-  const paseo = mcpServers[PASEO_MCP_SERVER_NAME];
-  if (paseo == null) return config;
-  const serverConfig = readRecord(paseo);
-  const tools = readRecord(serverConfig.tools);
-  for (const tool of PASEO_TEAM_MESSAGE_TOOLS) {
-    tools[tool] = { ...readRecord(tools[tool]), approval_mode: "approve" };
-  }
-  return {
-    ...config,
-    mcp_servers: { ...mcpServers, [PASEO_MCP_SERVER_NAME]: { ...serverConfig, tools } },
-  };
+  return PASEO_TEAM_MESSAGE_TOOLS.reduce(
+    (approved, tool) => applyCodexMcpToolApproval(approved, PASEO_MCP_SERVER_NAME, tool),
+    config,
+  );
 }
+
 export function applyCodexToolPolicy(
   config: Record<string, unknown>,
   toolPolicy: ToolPolicy | undefined,

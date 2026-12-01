@@ -265,18 +265,17 @@ describe("exact MCP preapproval mappings", () => {
 
   test("Claude allows the Paseo team messaging tools and leaves every deny rule and other tool alone", () => {
     expect(
-      allowPaseoTeamTools({ allowedTools: ["Read"], disallowedTools: ["Bash"] }, true),
+      allowPaseoTeamTools({ allowedTools: ["Read"], disallowedTools: ["Bash"] }, { paseo: {} }),
     ).toEqual({
       allowedTools: ["Read", "mcp__paseo__send_team_message", "mcp__paseo__list_team_members"],
       disallowedTools: ["Bash"],
     });
     const untouched = { allowedTools: ["Read"] };
-    expect(allowPaseoTeamTools(untouched, false)).toBe(untouched);
+    expect(allowPaseoTeamTools(untouched, { other: {} })).toBe(untouched);
     // Applied twice, the grants are not duplicated.
-    expect(allowPaseoTeamTools(allowPaseoTeamTools({}, true), true).allowedTools).toEqual([
-      "mcp__paseo__send_team_message",
-      "mcp__paseo__list_team_members",
-    ]);
+    expect(
+      allowPaseoTeamTools(allowPaseoTeamTools({}, { paseo: {} }), { paseo: {} }).allowedTools,
+    ).toEqual(["mcp__paseo__send_team_message", "mcp__paseo__list_team_members"]);
   });
 
   test("Codex approves the Paseo team messaging tools without limiting the server's other tools", () => {
@@ -310,6 +309,28 @@ describe("exact MCP preapproval mappings", () => {
     const withoutPaseo = { mcp_servers: { other: { url: "http://127.0.0.1/other" } } };
     expect(approvePaseoTeamTools(withoutPaseo)).toBe(withoutPaseo);
     expect(approvePaseoTeamTools({})).toEqual({});
+  });
+
+  test("Codex approves the Paseo team messaging tools in the per-server key shape too", () => {
+    const config = {
+      "mcp_servers.paseo": { url: "http://127.0.0.1/mcp/agents", http_headers: undefined },
+      "mcp_servers.other": { url: "http://127.0.0.1/other" },
+    };
+    expect(approvePaseoTeamTools(config)).toEqual({
+      "mcp_servers.paseo": {
+        url: "http://127.0.0.1/mcp/agents",
+        http_headers: undefined,
+        tools: {
+          send_team_message: { approval_mode: "approve" },
+          list_team_members: { approval_mode: "approve" },
+        },
+      },
+      "mcp_servers.other": { url: "http://127.0.0.1/other" },
+    });
+    expect(approvePaseoTeamTools(config)).not.toHaveProperty([
+      "mcp_servers.paseo",
+      "enabled_tools",
+    ]);
   });
 
   test("OpenCode keeps authored ask or deny rules after internal grants", () => {

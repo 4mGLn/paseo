@@ -85,6 +85,13 @@ export const BUILTIN_TOOL_METADATA = {
   capture_terminal: { group: "orchestration", scope: "both", permission: "workspace.read" },
   send_terminal_keys: { group: "orchestration", scope: "both", permission: "workspace.write" },
 
+  // Goals and teams (fork). Registered for every caller; the handlers refuse one that is not an
+  // agent in a goal or team run. goal_revise_plan carries the permission of the plan RPCs.
+  wait_for_agent: { group: "orchestration", scope: "both", permission: "workspace.read" },
+  list_team_members: { group: "orchestration", scope: "both", permission: "workspace.read" },
+  send_team_message: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  goal_revise_plan: { group: "orchestration", scope: "both", permission: "automation.manage" },
+
   // Schedules & agent-scoped heartbeats
   create_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },
   create_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },

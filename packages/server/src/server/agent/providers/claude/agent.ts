@@ -13,7 +13,6 @@ import { LRUCache } from "lru-cache";
 import stripAnsi from "strip-ansi";
 import { createImportDescriptorScheduler } from "./import-descriptor-scheduler.js";
 import { bypassApprovesAsk } from "./bypass-approval.js";
-import { PASEO_MCP_SERVER_NAME } from "../../runtime-mcp-config.js";
 import {
   type AgentDefinition,
   type CanUseTool,
@@ -4140,6 +4139,7 @@ class ClaudeAgentSession implements AgentSession {
       // A fresh Claude process has no turn of its own in flight.
       this.mainTurnInFlight = false;
       this.resultMeter.queryStarted();
+      this.contextUsage.beginProcess();
       query = claudeQuery(
         { prompt: input.iterable, options },
         {
@@ -4300,7 +4300,7 @@ class ClaudeAgentSession implements AgentSession {
     } = this.config.providerOptions;
     const providerOptions = allowPaseoTeamTools(
       applyClaudeToolPolicy(sdkProviderOptions, this.config.toolPolicy),
-      this.config.mcpServers?.[PASEO_MCP_SERVER_NAME] !== undefined,
+      this.config.mcpServers,
     );
     const settingsOptions = await this.buildSettingsOptions(providerOptions);
     const sdkEnv = this.harnessEnvironment;
