@@ -972,9 +972,15 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
     () => ({ thinkingItems, featureItems, modeControl: modeControl ?? null }),
     [featureItems, modeControl, thinkingItems],
   );
+  // The sheet draws this slot after its controls: the team choice, then plugin items.
   const pluginItems = useMemo(
-    () => <PluginComposerItems serverId={modelSelectorServerId} surface="sheet" />,
-    [modelSelectorServerId],
+    () => (
+      <>
+        {teamControl ? <AgentTeamControl {...teamControl} surface="sheet" /> : null}
+        <PluginComposerItems serverId={modelSelectorServerId} surface="sheet" />
+      </>
+    ),
+    [modelSelectorServerId, teamControl],
   );
 
   return canSelectModel ? (
