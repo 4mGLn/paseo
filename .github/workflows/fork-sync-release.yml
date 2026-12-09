@@ -198,7 +198,8 @@ jobs:
               packages/desktop/release/latest-linux.yml
           - name: macos-arm64
             runner: macos-latest
-            node_heap_mb: 4096
+            # 4096 (upstream's macos-14 value) ran Metro out of memory on this tree.
+            node_heap_mb: 8192
             full_checks: false
             # Unsigned: no identity, no notarization (electron-builder.yml enables both).
             build_args: --mac --arm64 -c.mac.identity=null -c.mac.notarize=false
