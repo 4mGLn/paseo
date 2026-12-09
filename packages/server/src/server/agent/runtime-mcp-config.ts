@@ -9,6 +9,11 @@ export const PASEO_MCP_SERVER_NAME = "paseo";
 export const PASEO_TEAM_MESSAGE_TOOLS = ["send_team_message", "list_team_members"] as const;
 const PASEO_MCP_PATHNAME = "/mcp/agents";
 
+export function hasInternalPaseoMcpServer(config: AgentSessionConfig): boolean {
+  const paseoServer = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
+  return paseoServer !== undefined && isInternalPaseoMcpServer(paseoServer);
+}
+
 export function stripInternalPaseoMcpServer(config: AgentSessionConfig): AgentSessionConfig {
   const mcpServers = config.mcpServers;
   if (!mcpServers) {
@@ -34,12 +39,10 @@ export function stripInternalPaseoMcpServer(config: AgentSessionConfig): AgentSe
 
 export function withRuntimePaseoMcpServer(params: {
   config: AgentSessionConfig;
-  agentId: string;
   mcpBaseUrl: string | null;
   /**
-   * Capability token authenticating the injected connection to the daemon's
-   * Agent MCP endpoint. The daemon password is gated off this route, so without
-   * this header the agent's MCP requests are rejected when a password is set.
+   * Per-agent capability token authenticating the injected connection to the
+   * daemon's `/mcp/agents` endpoint and binding the caller identity server-side.
    */
   mcpAuthToken: string | null;
 }): AgentSessionConfig {
@@ -53,7 +56,7 @@ export function withRuntimePaseoMcpServer(params: {
     mcpServers: {
       [PASEO_MCP_SERVER_NAME]: {
         type: "http",
-        url: `${params.mcpBaseUrl}?callerAgentId=${params.agentId}`,
+        url: params.mcpBaseUrl,
         ...(params.mcpAuthToken
           ? { headers: { Authorization: `Bearer ${params.mcpAuthToken}` } }
           : {}),

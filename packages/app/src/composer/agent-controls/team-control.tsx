@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { View } from "react-native";
-import { Users } from "lucide-react-native";
+import Users from "lucide-react-native/icons/users";
 import type { AgentTeamSummary } from "@getpaseo/protocol/messages";
 import type { AgentTeamModelOption } from "@/agent-teams/use-agent-team-selection";
 import { describeTeamRoles, formatTeamRoleModel } from "@/agent-teams/team-selection";

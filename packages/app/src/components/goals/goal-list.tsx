@@ -1,7 +1,10 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { Text, View, type PressableStateCallbackType } from "react-native";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, Check, ChevronRight } from "lucide-react-native";
+import ArrowDown from "lucide-react-native/icons/arrow-down";
+import ArrowUp from "lucide-react-native/icons/arrow-up";
+import Check from "lucide-react-native/icons/check";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { Goal, GoalSummary } from "@getpaseo/protocol/goal/types";
 import { SettingsCard, SettingsSection } from "@/components/settings";

@@ -1,7 +1,11 @@
 import { useCallback, useMemo, type ReactElement, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
-import { Archive, ArrowUpDown, Flag, Folder, ListFilter } from "lucide-react-native";
+import Archive from "lucide-react-native/icons/archive";
+import ArrowUpDown from "lucide-react-native/icons/arrow-up-down";
+import Flag from "lucide-react-native/icons/flag";
+import Folder from "lucide-react-native/icons/folder";
+import ListFilter from "lucide-react-native/icons/list-filter";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { GoalSummary } from "@getpaseo/protocol/goal/types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";

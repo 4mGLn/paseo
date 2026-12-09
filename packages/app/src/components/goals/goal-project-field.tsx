@@ -2,9 +2,10 @@ import { useCallback, useMemo, type ReactElement } from "react";
 import { View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Folder, FolderOpen } from "lucide-react-native";
+import Folder from "lucide-react-native/icons/folder";
+import FolderOpen from "lucide-react-native/icons/folder-open";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { HostStatusDotSlot } from "@/components/hosts/host-picker";
+import { HostStatusIcon } from "@/hosts/host-status-icon";
 import { ComboboxItem } from "@/components/ui/combobox";
 import type { ControlSize } from "@/components/ui/control-geometry";
 import { Field, FormTextInput } from "@/components/ui/form-field";
@@ -56,7 +57,7 @@ export function GoalHostField({
     [selectedLabel],
   );
   const triggerLeading = useMemo(
-    () => <HostStatusDotSlot serverId={state.serverId} />,
+    () => <HostStatusIcon serverId={state.serverId} size="md" backdrop="surface2" />,
     [state.serverId],
   );
   const renderOption = useCallback(
@@ -89,7 +90,16 @@ function HostOptionItem({
   active,
   onPress,
 }: SelectFieldRenderOptionInput<string>): ReactElement {
-  const leadingSlot = useMemo(() => <HostStatusDotSlot serverId={option.value} />, [option.value]);
+  const leadingSlot = useMemo(
+    () => (
+      <HostStatusIcon
+        serverId={option.value}
+        size="md"
+        backdrop={active ? "surface1" : "surface0"}
+      />
+    ),
+    [active, option.value],
+  );
   return (
     <ComboboxItem
       testID={option.testID}

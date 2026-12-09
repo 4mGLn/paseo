@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import { useTranslation } from "react-i18next";
 import * as Haptics from "expo-haptics";
-import { ChevronsLeftRight } from "lucide-react-native";
+import ChevronsLeftRight from "lucide-react-native/icons/chevrons-left-right";
 import { StyleSheet } from "react-native-unistyles";
 import { CONTROL_HEIGHTS, type ControlSize } from "@/components/ui/control-geometry";
 import { FormTextInput } from "@/components/ui/form-field";

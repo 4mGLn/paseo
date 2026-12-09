@@ -1,20 +1,18 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { Text, View, type PressableStateCallbackType } from "react-native";
 import { useTranslation } from "react-i18next";
-import {
-  Archive,
-  ArchiveRestore,
-  BellOff,
-  CircleStop,
-  Flag,
-  MoreVertical,
-  Pause,
-  Pencil,
-  Play,
-  RotateCcw,
-  SlidersHorizontal,
-  Trash2,
-} from "lucide-react-native";
+import Archive from "lucide-react-native/icons/archive";
+import ArchiveRestore from "lucide-react-native/icons/archive-restore";
+import BellOff from "lucide-react-native/icons/bell-off";
+import CircleStop from "lucide-react-native/icons/circle-stop";
+import Flag from "lucide-react-native/icons/flag";
+import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
+import Pause from "lucide-react-native/icons/pause";
+import Pencil from "lucide-react-native/icons/pencil";
+import Play from "lucide-react-native/icons/play";
+import RotateCcw from "lucide-react-native/icons/rotate-ccw";
+import SlidersHorizontal from "lucide-react-native/icons/sliders-horizontal";
+import Trash2 from "lucide-react-native/icons/trash";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { Goal, GoalEvent, GoalPriority } from "@getpaseo/protocol/goal/types";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";

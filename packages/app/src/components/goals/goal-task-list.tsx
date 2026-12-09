@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
-import { ExternalLink, RotateCcw } from "lucide-react-native";
+import ExternalLink from "lucide-react-native/icons/external-link";
+import RotateCcw from "lucide-react-native/icons/rotate-ccw";
 import { StyleSheet } from "react-native-unistyles";
 import type { Goal, GoalEvent, Task } from "@getpaseo/protocol/goal/types";
 import { SettingsCard, SettingsSection } from "@/components/settings";

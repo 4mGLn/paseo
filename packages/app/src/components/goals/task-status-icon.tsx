@@ -1,5 +1,9 @@
 import type { ReactElement } from "react";
-import { Ban, CheckCircle2, Circle, CircleDot, XCircle } from "lucide-react-native";
+import Ban from "lucide-react-native/icons/ban";
+import CheckCircle2 from "lucide-react-native/icons/circle-check";
+import Circle from "lucide-react-native/icons/circle";
+import CircleDot from "lucide-react-native/icons/circle-dot";
+import XCircle from "lucide-react-native/icons/circle-x";
 import { withUnistyles } from "react-native-unistyles";
 import type { TaskStatus } from "@getpaseo/protocol/goal/types";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
