@@ -135,6 +135,9 @@ jobs:
         if: steps.decide.outputs.release == 'true'
         env:
           EP_GH_IGNORE_TIME: true
+          # Metro's jest workers run out of memory on the generated ws-outbound.aot.js
+          # validator with the default heap; desktop-release.yml sets the same value.
+          NODE_OPTIONS: --max-old-space-size=8192
         run: npm run build:desktop -- --publish never --linux AppImage deb --x64
 
       - name: Push merge
