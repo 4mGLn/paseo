@@ -1,0 +1,223 @@
+name: Fork Sync Release
+
+# Fork-only automation. Merges upstream getpaseo/paseo main into the fork feature
+# branch, builds Linux desktop packages, and publishes a release in this fork.
+#
+# GitHub runs `schedule` triggers only from the repository default branch, so this
+# file must exist on the fork default branch. The merge itself targets FORK_BRANCH.
+# Conflicts are never resolved automatically: the run aborts the merge, pushes
+# nothing, and opens (or comments on) an "Upstream sync conflict" issue.
+
+on:
+  schedule:
+    - cron: "17 19 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: fork-sync-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  FORK_BRANCH: feature/goals-orchestration
+  UPSTREAM_REPO: https://github.com/getpaseo/paseo.git
+  UPSTREAM_BRANCH: main
+  ONNXRUNTIME_NODE_INSTALL: skip
+
+jobs:
+  sync-release:
+    if: github.repository == '4mGLn/paseo'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.FORK_BRANCH }}
+          fetch-depth: 0
+
+      - name: Merge upstream
+        id: merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "$UPSTREAM_REPO"
+          git fetch --no-tags upstream "$UPSTREAM_BRANCH"
+          upstream_sha="$(git rev-parse "upstream/$UPSTREAM_BRANCH")"
+          echo "upstream_sha=$upstream_sha" >> "$GITHUB_OUTPUT"
+          echo "conflict=false" >> "$GITHUB_OUTPUT"
+          before="$(git rev-parse HEAD)"
+          if git merge --no-ff --no-edit -m "chore: merge upstream $UPSTREAM_BRANCH ($upstream_sha)" "upstream/$UPSTREAM_BRANCH"; then
+            :
+          else
+            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt"
+            if [ ! -s "$RUNNER_TEMP/conflicts.txt" ]; then
+              echo "Merge failed without conflicting files; see log above."
+              git merge --abort || true
+              exit 1
+            fi
+            git merge --abort
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            echo "Merge conflicts:"
+            cat "$RUNNER_TEMP/conflicts.txt"
+            exit 0
+          fi
+          after="$(git rev-parse HEAD)"
+          if [ "$before" != "$after" ]; then
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "head_sha=$after" >> "$GITHUB_OUTPUT"
+
+      - name: Decide release
+        id: decide
+        if: steps.merge.outputs.conflict != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          head_sha="${{ steps.merge.outputs.head_sha }}"
+          last_tag="$(git tag --list 'v*-fork.*' --sort=-creatordate | head -n 1)"
+          if [ -n "$last_tag" ] && [ "$(git rev-parse "$last_tag^{commit}")" = "$head_sha" ]; then
+            echo "Nothing new since $last_tag; skipping release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version="$(node -p "require('./package.json').version")"
+          tag="v${version}-fork.$(date -u +%Y%m%d)"
+          if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+            tag="${tag}.$(date -u +%H%M)"
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $tag"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.decide.outputs.release == 'true'
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        if: steps.decide.outputs.release == 'true'
+        run: node scripts/npm-retry.mjs ci
+
+      - name: Build server
+        if: steps.decide.outputs.release == 'true'
+        run: npm run build:server
+
+      - name: Typecheck
+        if: steps.decide.outputs.release == 'true'
+        run: npm run typecheck
+
+      - name: Set desktop package version
+        if: steps.decide.outputs.release == 'true'
+        env:
+          DESKTOP_VERSION: ${{ steps.decide.outputs.version }}
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const file = 'packages/desktop/package.json';
+          const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+          pkg.version = process.env.DESKTOP_VERSION;
+          fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
+          NODE
+
+      - name: Build Linux desktop (deb and AppImage)
+        if: steps.decide.outputs.release == 'true'
+        env:
+          EP_GH_IGNORE_TIME: true
+        run: npm run build:desktop -- --publish never --linux AppImage deb --x64
+
+      - name: Push merge
+        id: push
+        if: steps.decide.outputs.release == 'true' && steps.merge.outputs.merged == 'true'
+        shell: bash
+        run: |
+          set -uo pipefail
+          # Plain push, never forced. GITHUB_TOKEN cannot push commits that modify
+          # .github/workflows, so an upstream workflow change lands here.
+          if git push origin "HEAD:refs/heads/$FORK_BRANCH" 2> "$RUNNER_TEMP/push-error.txt"; then
+            echo "push_failed=false" >> "$GITHUB_OUTPUT"
+          else
+            cat "$RUNNER_TEMP/push-error.txt"
+            echo "push_failed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish release
+        if: steps.decide.outputs.release == 'true' && steps.push.outputs.push_failed != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.decide.outputs.tag }}
+          HEAD_SHA: ${{ steps.merge.outputs.head_sha }}
+          UPSTREAM_SHA: ${{ steps.merge.outputs.upstream_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_dir=packages/desktop/release
+          ls -la "$release_dir"
+          assets=("$release_dir"/*.deb "$release_dir"/*.AppImage "$release_dir"/*.AppImage.blockmap "$release_dir"/latest-linux.yml)
+          gh release create "$TAG" "${assets[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$HEAD_SHA" \
+            --title "Paseo $TAG" \
+            --notes "Fork build of $FORK_BRANCH at ${HEAD_SHA}, including upstream $UPSTREAM_BRANCH at ${UPSTREAM_SHA}."
+
+      - name: Report sync problem
+        if: steps.merge.outputs.conflict == 'true' || steps.push.outputs.push_failed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONFLICT: ${{ steps.merge.outputs.conflict }}
+          UPSTREAM_SHA: ${{ steps.merge.outputs.upstream_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          title="Upstream sync conflict"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body_file="$RUNNER_TEMP/issue-body.md"
+          if [ "$CONFLICT" = "true" ]; then
+            {
+              echo "Merging upstream \`$UPSTREAM_BRANCH\` ($UPSTREAM_SHA) into \`$FORK_BRANCH\` produced conflicts."
+              echo
+              echo "Conflicting files:"
+              sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/conflicts.txt"
+              echo
+              echo "The merge was aborted and nothing was pushed. Resolve it by hand:"
+              echo
+              echo '```'
+              echo "git fetch upstream $UPSTREAM_BRANCH"
+              echo "git checkout $FORK_BRANCH"
+              echo "git merge upstream/$UPSTREAM_BRANCH"
+              echo '```'
+            } > "$body_file"
+          else
+            {
+              echo "Merging upstream \`$UPSTREAM_BRANCH\` ($UPSTREAM_SHA) into \`$FORK_BRANCH\` was clean and built, but pushing the merge failed."
+              echo "GITHUB_TOKEN cannot push commits that change \`.github/workflows\`. Merge upstream by hand and push."
+              echo
+              echo '```'
+              cat "$RUNNER_TEMP/push-error.txt"
+              echo '```'
+            } > "$body_file"
+          fi
+          echo >> "$body_file"
+          echo "Run: $run_url" >> "$body_file"
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body_file"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body_file"
+          fi
+
+      - name: Fail run when the push was rejected
+        if: steps.push.outputs.push_failed == 'true'
+        run: exit 1
