@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
 import { reasonPreview } from "@/goals/goal-recovery";
-import { settingsStyles } from "@/styles/settings";
+import { goalRowStyles } from "./row-styles";
 
 /**
  * A reason as one line, with More to read all of it. The full text is the goal's own record
@@ -19,7 +19,7 @@ export function GoalReasonText({ text, testID }: { text: string; testID?: string
   return (
     <View style={styles.container} testID={testID}>
       <Text
-        style={settingsStyles.rowHint}
+        style={goalRowStyles.rowHint}
         numberOfLines={canExpand && !expanded ? 2 : undefined}
         selectable={expanded}
       >

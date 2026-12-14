@@ -14,7 +14,7 @@ import {
   goalElapsedMs,
   goalPercent,
 } from "@/goals/goal-progress";
-import { settingsStyles } from "@/styles/settings";
+import { goalRowStyles } from "./row-styles";
 import { useRelativeTimeTick } from "@/usage/use-relative-time-tick";
 import { formatDuration } from "@/utils/time";
 import { GoalBar, type GoalBarTone } from "./goal-bar";
@@ -63,12 +63,10 @@ export function GoalProgressPanel({ goal }: { goal: Goal }): ReactElement {
   return (
     <SettingsSection title={t("goals.progress.title")}>
       <SettingsCard testID="goal-progress">
-        <View style={settingsStyles.row}>
+        <View style={goalRowStyles.row}>
           <View style={styles.fill}>
             <View style={styles.headline}>
-              <Text style={settingsStyles.rowTitle}>
-                {t("goals.progress.percent", { percent })}
-              </Text>
+              <Text style={goalRowStyles.rowTitle}>{t("goals.progress.percent", { percent })}</Text>
               {counts.failed > 0 ? (
                 <Text style={styles.danger}>
                   {t("goals.progress.failed", { n: counts.failed })}
@@ -76,7 +74,7 @@ export function GoalProgressPanel({ goal }: { goal: Goal }): ReactElement {
               ) : null}
             </View>
             <GoalBar fraction={percent / 100} tone={percent === 100 ? "success" : "neutral"} />
-            <Text style={settingsStyles.rowHint}>
+            <Text style={goalRowStyles.rowHint}>
               {t("goals.progress.counts", {
                 done: counts.done,
                 running: counts.running,
@@ -143,11 +141,11 @@ export function MetricRow({
   testID?: string;
 }): ReactElement {
   return (
-    <View style={settingsStyles.row} testID={testID}>
+    <View style={goalRowStyles.row} testID={testID}>
       <View style={styles.fill}>
         <View style={styles.headline}>
           <Text style={styles.metricLabel}>{label}</Text>
-          <Text style={settingsStyles.rowTitle}>{value}</Text>
+          <Text style={goalRowStyles.rowTitle}>{value}</Text>
         </View>
         {children}
         {hint?.map((line) => (

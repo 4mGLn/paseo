@@ -23,6 +23,7 @@ import {
 } from "@/goals/goal-tasks";
 import { taskGuidance } from "@/goals/goal-recovery";
 import { settingsStyles } from "@/styles/settings";
+import { goalRowStyles } from "./row-styles";
 import { useRelativeTimeTick } from "@/usage/use-relative-time-tick";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -64,7 +65,7 @@ export function GoalTaskList({
     return (
       <SettingsSection title={t("goals.detail.tasks")}>
         <SettingsCard>
-          <View style={settingsStyles.row}>
+          <View style={goalRowStyles.row}>
             <Text style={styles.muted}>{t("goals.detail.noTasks")}</Text>
           </View>
         </SettingsCard>
@@ -170,13 +171,13 @@ function TaskRow({
   }
 
   return (
-    <View style={settingsStyles.row} testID={`goal-task-${task.id}`}>
+    <View style={goalRowStyles.row} testID={`goal-task-${task.id}`}>
       <View style={styles.icon}>
         <TaskStatusIcon status={task.status} />
       </View>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{task.title}</Text>
-        <Text style={settingsStyles.rowHint}>{meta.join(" · ")}</Text>
+      <View style={goalRowStyles.rowContent}>
+        <Text style={goalRowStyles.rowTitle}>{task.title}</Text>
+        <Text style={goalRowStyles.rowHint}>{meta.join(" · ")}</Text>
         {task.error ? (
           <Text style={settingsStyles.rowError} numberOfLines={3}>
             {task.error}
@@ -215,13 +216,13 @@ function TaskGuidanceLines({ goal, taskId }: { goal: Goal; taskId: string }): Re
     <>
       {/* Ahead of the text, so the line limit below never hides it. */}
       {guidance.personCut ? (
-        <Text style={settingsStyles.rowHint} testID={`goal-task-${taskId}-guidance-cut`}>
+        <Text style={goalRowStyles.rowHint} testID={`goal-task-${taskId}-guidance-cut`}>
           {t("goals.detail.guidanceTruncated")}
         </Text>
       ) : null}
       {guidance.person ? (
         <Text
-          style={settingsStyles.rowHint}
+          style={goalRowStyles.rowHint}
           numberOfLines={2}
           testID={`goal-task-${taskId}-guidance`}
         >
@@ -230,7 +231,7 @@ function TaskGuidanceLines({ goal, taskId }: { goal: Goal; taskId: string }): Re
       ) : null}
       {guidance.lead ? (
         <Text
-          style={settingsStyles.rowHint}
+          style={goalRowStyles.rowHint}
           numberOfLines={2}
           testID={`goal-task-${taskId}-lead-advice`}
         >

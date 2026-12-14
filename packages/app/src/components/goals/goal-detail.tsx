@@ -50,7 +50,7 @@ import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { useHostFeature } from "@/runtime/host-features";
 import { useGoalLaunchStore } from "@/stores/goal-launch-store";
 import { useRelativeTimeTick } from "@/usage/use-relative-time-tick";
-import { settingsStyles } from "@/styles/settings";
+import { goalRowStyles } from "./row-styles";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { toErrorMessage } from "@/utils/error-messages";
 import { formatDuration } from "@/utils/time";
@@ -695,10 +695,10 @@ function GoalTeamSection({ config }: { config: GoalConfig }): ReactElement {
     <SettingsSection title={t("goals.detail.team")} testID="goal-team">
       <SettingsCard>
         {team.map((member) => (
-          <View key={member.role} style={settingsStyles.row} testID={`goal-team-${member.role}`}>
-            <View style={settingsStyles.rowContent}>
-              <Text style={settingsStyles.rowTitle}>{t(`goals.detail.roles.${member.role}`)}</Text>
-              <Text style={settingsStyles.rowHint} numberOfLines={1}>
+          <View key={member.role} style={goalRowStyles.row} testID={`goal-team-${member.role}`}>
+            <View style={goalRowStyles.rowContent}>
+              <Text style={goalRowStyles.rowTitle}>{t(`goals.detail.roles.${member.role}`)}</Text>
+              <Text style={goalRowStyles.rowHint} numberOfLines={1}>
                 {member.provider}
               </Text>
             </View>
@@ -734,7 +734,7 @@ function GoalCriteria({ goal }: { goal: Goal }): ReactElement {
     <SettingsSection title={t("goals.detail.criteria")}>
       <SettingsCard>
         {round ? (
-          <View style={settingsStyles.row} testID="goal-verification-round">
+          <View style={goalRowStyles.row} testID="goal-verification-round">
             <Text style={styles.meta}>
               {t(
                 round.started
@@ -746,16 +746,16 @@ function GoalCriteria({ goal }: { goal: Goal }): ReactElement {
           </View>
         ) : null}
         {goal.criteria.length === 0 ? (
-          <View style={settingsStyles.row}>
+          <View style={goalRowStyles.row}>
             <Text style={styles.meta}>{t("goals.detail.noCriteria")}</Text>
           </View>
         ) : (
           goal.criteria.map((criterion) => (
-            <View key={criterion.id} style={settingsStyles.row}>
-              <View style={settingsStyles.rowContent}>
-                <Text style={settingsStyles.rowTitle}>{criterion.text}</Text>
+            <View key={criterion.id} style={goalRowStyles.row}>
+              <View style={goalRowStyles.rowContent}>
+                <Text style={goalRowStyles.rowTitle}>{criterion.text}</Text>
                 {criterion.evidence ? (
-                  <Text style={settingsStyles.rowHint} numberOfLines={4}>
+                  <Text style={goalRowStyles.rowHint} numberOfLines={4}>
                     {criterion.evidence}
                   </Text>
                 ) : null}
@@ -768,7 +768,7 @@ function GoalCriteria({ goal }: { goal: Goal }): ReactElement {
           ))
         )}
         {goal.accepted ? (
-          <View style={settingsStyles.row} testID="goal-accepted-note">
+          <View style={goalRowStyles.row} testID="goal-accepted-note">
             <Text style={styles.meta} selectable>
               {t("goals.accept.note", { note: goal.accepted.note })}
             </Text>

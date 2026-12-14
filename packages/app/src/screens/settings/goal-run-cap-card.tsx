@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { ScrubNumberField } from "@/components/goals/scrub-number-field";
+import { SettingsRow } from "@/components/settings";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { Button } from "@/components/ui/button";
 import {
@@ -52,17 +53,12 @@ export function GoalRunCapSection({ serverId }: { serverId: string }): ReactElem
   return (
     <SettingsSection title={t("settings.host.goalRunCap.sectionTitle")}>
       <View style={settingsStyles.card} testID="host-page-goal-run-cap-card">
-        <View style={settingsStyles.row}>
-          <View style={settingsStyles.rowContent}>
-            <Text style={settingsStyles.rowTitle}>{title}</Text>
-            <Text style={settingsStyles.rowHint}>{t("settings.host.goalRunCap.hint")}</Text>
-            {mutation.error ? (
-              <Text style={settingsStyles.rowError} testID="host-page-goal-run-cap-error">
-                {mutation.error.message}
-              </Text>
-            ) : null}
-          </View>
-        </View>
+        <SettingsRow
+          label={title}
+          hint={t("settings.host.goalRunCap.hint")}
+          error={mutation.error?.message}
+          errorTestID="host-page-goal-run-cap-error"
+        />
         <View style={styles.controls}>
           <View style={styles.field}>
             <ScrubNumberField

@@ -180,15 +180,15 @@ function AgentTeamRow({
   const handleRemove = useCallback(() => onRemove(name), [name, onRemove]);
   const roles = useMemo(() => Object.keys(team.roles).join(", "), [team.roles]);
   const rowStyle = useMemo(
-    () => [settingsStyles.row, isFirst ? null : settingsStyles.rowBorder, styles.row],
+    () => [styles.row, isFirst ? null : settingsStyles.rowBorder],
     [isFirst],
   );
 
   return (
     <View style={rowStyle} testID={`agent-team-row-${name}`}>
-      <View style={settingsStyles.rowContent}>
+      <View style={styles.rowContent}>
         <View style={styles.titleLine}>
-          <Text style={settingsStyles.rowTitle} numberOfLines={1}>
+          <Text style={styles.rowTitle} numberOfLines={1}>
             {name}
           </Text>
           <Text style={styles.summary} numberOfLines={1}>
@@ -225,10 +225,21 @@ function AgentTeamRow({
 
 const styles = StyleSheet.create((theme) => ({
   row: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingHorizontal: theme.spacing[4],
     gap: theme.spacing[2],
     minHeight: 56,
     alignItems: "center",
     paddingVertical: theme.spacing[3],
+  },
+  rowContent: {
+    flex: 1,
+    marginRight: theme.spacing[3],
+  },
+  rowTitle: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
   },
   titleLine: {
     flexDirection: "row",

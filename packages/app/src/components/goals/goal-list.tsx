@@ -28,6 +28,7 @@ import { liveRecovery } from "@/goals/goal-recovery";
 import { goalWaitingOnText } from "@/goals/goal-waiting-on";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { settingsStyles } from "@/styles/settings";
+import { goalRowStyles } from "./row-styles";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { useOpenKebabMenuVisibility } from "@/components/sidebar/use-open-kebab-menu-visibility";
 import { GoalActionsMenu } from "./goal-actions-menu";
@@ -246,7 +247,7 @@ export function GoalProjectLine({
   }
   return (
     <Text
-      style={settingsStyles.rowHint}
+      style={goalRowStyles.rowHint}
       numberOfLines={1}
       ellipsizeMode="middle"
       testID={testID}
@@ -303,7 +304,7 @@ function GoalRow({
   // The row's fill follows the outer hover target, so pointing at the kebab keeps it.
   const rowStyle = useCallback(
     ({ pressed }: PressableStateCallbackType) => [
-      settingsStyles.row,
+      goalRowStyles.row,
       isHovered && styles.rowHovered,
       pressed && styles.rowPressed,
     ],
@@ -387,10 +388,10 @@ function GoalRowContent({
   }
   const showBar = goal.config !== null && progress.tasksTotal > 0 && !archived;
   return (
-    <View style={settingsStyles.rowContent}>
+    <View style={goalRowStyles.rowContent}>
       <View style={styles.titleLine}>
         <Text
-          style={[settingsStyles.rowTitle, styles.rowTitle, archived && styles.archivedTitle]}
+          style={[goalRowStyles.rowTitle, styles.rowTitle, archived && styles.archivedTitle]}
           numberOfLines={1}
         >
           {goal.title}
@@ -403,11 +404,11 @@ function GoalRowContent({
         testID={`goal-row-project-${goal.id}`}
       />
       {archived ? null : <GoalRowReason goal={goal} />}
-      <Text style={settingsStyles.rowHint} numberOfLines={1}>
+      <Text style={goalRowStyles.rowHint} numberOfLines={1}>
         {meta.join(" · ")}
       </Text>
       {usage ? (
-        <Text style={settingsStyles.rowHint} numberOfLines={1} testID={`goal-row-usage-${goal.id}`}>
+        <Text style={goalRowStyles.rowHint} numberOfLines={1} testID={`goal-row-usage-${goal.id}`}>
           {usage}
         </Text>
       ) : null}

@@ -17,6 +17,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -607,6 +608,7 @@ function createSessionForWorkspaceTests(
     subscribe: () => () => {},
     listAgents: () => [],
     listProviderSubagentActivity: () => [],
+    getSessionStoreProviders: (provider: string) => [provider],
     getAgent: () => null,
     getLastAssistantMessage: async () => null,
     archiveAgent: async () => ({ archivedAt: new Date().toISOString() }),
@@ -8720,6 +8722,61 @@ test("project.icon.set.request publishes a custom icon that project.icon.get ser
   rmSync(tempDir, { recursive: true, force: true });
 });
 
+test("project.icon.get.request drops cached daemon-state icons after setPermissions revokes access", async () => {
+  const emitted: SessionOutboundMessage[] = [];
+  const tempDir = realpathSync(mkdtempSync(path.join(tmpdir(), "session-project-icon-perm-")));
+  const paseoHome = path.join(tempDir, "paseo-home");
+  const daemonAssetDir = path.join(paseoHome, "non-secret-dir");
+  mkdirSync(daemonAssetDir, { recursive: true });
+  writeFileSync(path.join(daemonAssetDir, "favicon.png"), ICON_PNG_1X1);
+
+  const projectRoot = path.join(tempDir, "project");
+  mkdirSync(projectRoot, { recursive: true });
+  symlinkSync(path.join(daemonAssetDir, "favicon.png"), path.join(projectRoot, "favicon.png"));
+
+  const session = asTestSession(
+    createSessionForWorkspaceTests({
+      paseoHome,
+      onMessage: (message) => emitted.push(message),
+    }),
+  );
+
+  const project = createPersistedProjectRecord({
+    projectId: "prj_icon_perm",
+    rootPath: projectRoot,
+    kind: "git",
+    displayName: "repo",
+    createdAt: "2026-07-22T12:00:00.000Z",
+    updatedAt: "2026-07-22T12:00:00.000Z",
+  });
+  session.projectRegistry.get = async (id: string) => (id === project.projectId ? project : null);
+
+  await session.handleMessage({
+    type: "project.icon.get.request",
+    projectId: project.projectId,
+    requestId: "req-owner",
+  });
+  expect(findByType(emitted, "project.icon.get.response")?.payload).toMatchObject({
+    icon: { data: ICON_PNG_1X1.toString("base64"), mimeType: "image/png" },
+    error: null,
+  });
+
+  emitted.length = 0;
+  session.setPermissions(["workspace.read"]);
+
+  await session.handleMessage({
+    type: "project.icon.get.request",
+    projectId: project.projectId,
+    requestId: "req-revoked",
+  });
+  expect(findByType(emitted, "project.icon.get.response")?.payload).toMatchObject({
+    icon: null,
+    error: null,
+  });
+
+  rmSync(tempDir, { recursive: true, force: true });
+});
+
 test("project.rename.request stores customName and emits an updated workspace descriptor", async () => {
   const emitted: SessionOutboundMessage[] = [];
   const session = asTestSession(
@@ -12142,6 +12199,56 @@ test("fetch_agents_request supports query, workspaceId, cwd, and accurate totalC
     const wsTwoRes = findByType(emitted, "fetch_agents_response");
     expect(wsTwoRes?.payload.entries.map((e) => e.agent.id)).toEqual(["ag-3"]);
     expect(wsTwoRes?.payload.pageInfo.totalCount).toBe(1);
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("resume_agent_request keeps the stored Claude prompt snapshot receipt the wire left out", async () => {
+  const receipt = { sessionId: "claude-session", detached: true };
+  const stored: StoredAgentRecord = {
+    ...makeStoredAgent({
+      id: "agent-claude",
+      cwd: REPO_CWD,
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    }),
+    provider: "claude",
+    config: { provider: "claude", cwd: REPO_CWD },
+    persistence: {
+      provider: "claude",
+      sessionId: "claude-session",
+      metadata: { cwd: REPO_CWD, claudePromptSnapshot: receipt },
+    },
+  };
+  const resumedHandles: AgentPersistenceHandle[] = [];
+  const session = createSessionForWorkspaceTests({
+    agentStorage: {
+      listByProviderSession: async (provider: string, sessionId: string) =>
+        provider === "claude" && sessionId === "claude-session" ? [stored] : [],
+    },
+    agentManager: {
+      resumeAgentFromPersistence: async (handle: AgentPersistenceHandle) => {
+        resumedHandles.push(handle);
+        throw new Error("stop after capturing the handle");
+      },
+    },
+  });
+
+  try {
+    // The client only has the wire projection, which never carries the receipt.
+    await session.handleMessage({
+      type: "resume_agent_request",
+      requestId: "resume-claude",
+      handle: { provider: "claude", sessionId: "claude-session", metadata: { cwd: REPO_CWD } },
+    });
+
+    expect(resumedHandles).toEqual([
+      {
+        provider: "claude",
+        sessionId: "claude-session",
+        metadata: { cwd: REPO_CWD, claudePromptSnapshot: receipt },
+      },
+    ]);
   } finally {
     await session.cleanup();
   }

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
+import Archive from "lucide-react-native/icons/archive";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
-import CircleGauge from "lucide-react-native/icons/circle-gauge";
 import CircleHelp from "lucide-react-native/icons/circle-question-mark";
 import FolderPlus from "lucide-react-native/icons/folder-plus";
 import Plus from "lucide-react-native/icons/plus";
@@ -19,6 +19,7 @@ import {
   type MenuPageDefinition,
 } from "@/components/ui/dropdown-menu";
 import { Shortcut } from "@/components/ui/shortcut";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useShortcutKeys } from "@/keyboard";
 import { useHosts } from "@/runtime/host-runtime";
@@ -27,17 +28,24 @@ import { orderHostsLocalFirst } from "@/types/host-connection";
 import { useOpenSidebarUsage } from "@/usage";
 import { SidebarFooterMenuTrigger } from "./sidebar-footer-menu-trigger";
 import { SidebarHelpMenuItems } from "./sidebar-help-menu";
+import { builtinSidebarNavIcon } from "@/sidebar-nav";
 
 const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const ThemedFolderPlus = withUnistyles(FolderPlus);
-const ThemedCircleGauge = withUnistyles(CircleGauge);
+const ThemedUsageIcon = withUnistyles(builtinSidebarNavIcon("usage"));
 const ThemedServer = withUnistyles(Server);
+const ThemedSchedulesIcon = withUnistyles(builtinSidebarNavIcon("schedules"));
+const ThemedGoalsIcon = withUnistyles(builtinSidebarNavIcon("goals"));
+const ThemedArchive = withUnistyles(Archive);
 const ThemedCircleHelp = withUnistyles(CircleHelp);
 const ThemedSettings = withUnistyles(Settings);
 const ThemedPlus = withUnistyles(Plus);
 const addProjectLeading = <ThemedFolderPlus size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
-const usageLeading = <ThemedCircleGauge size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
+const usageLeading = <ThemedUsageIcon size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
 const hostsLeading = <ThemedServer size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
+const schedulesLeading = <ThemedSchedulesIcon size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
+const goalsLeading = <ThemedGoalsIcon size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
+const archivedLeading = <ThemedArchive size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
 const helpLeading = <ThemedCircleHelp size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
 const settingsLeading = <ThemedSettings size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
 const addHostLeading = <ThemedPlus size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
@@ -48,8 +56,21 @@ const HELP_PAGE_ID = "help";
 export interface SidebarFooterOverflowMenuProps {
   /** The footer actions that did not fit in the row, in row order. */
   actions: readonly SidebarFooterAction[];
-  labels: { addProject: string; hosts: string; settings: string; usage: string };
+  labels: {
+    addProject: string;
+    archived: string;
+    hosts: string;
+    schedules: string;
+    goals: string;
+    settings: string;
+    usage: string;
+  };
   onAddProject: () => void;
+  onArchived: () => void;
+  onSchedules: () => void;
+  onGoals: () => void;
+  /** Goals that need the person; shown as a count on the Goals item. */
+  blockedGoals: number;
   onSettings: () => void;
   onAddHost: () => void;
   onManageHosts: () => void;
@@ -65,6 +86,10 @@ export function SidebarFooterOverflowMenu({
   actions,
   labels,
   onAddProject,
+  onArchived,
+  onSchedules,
+  onGoals,
+  blockedGoals,
   onSettings,
   onAddHost,
   onManageHosts,
@@ -83,6 +108,13 @@ export function SidebarFooterOverflowMenu({
   const settingsTrailing = useMemo(
     () => (settingsKeys ? <Shortcut chord={settingsKeys} /> : null),
     [settingsKeys],
+  );
+  const goalsTrailing = useMemo(
+    () =>
+      blockedGoals > 0 ? (
+        <StatusBadge size="xs" variant="warning" label={String(blockedGoals)} />
+      ) : null,
+    [blockedGoals],
   );
 
   const pages = useMemo((): MenuPageDefinition[] => {
@@ -141,6 +173,40 @@ export function SidebarFooterOverflowMenu({
           >
             {labels.hosts}
           </DropdownMenuSubTrigger>
+        );
+      case "schedules":
+        return (
+          <DropdownMenuItem
+            key={action}
+            testID="sidebar-schedules"
+            leading={schedulesLeading}
+            onSelect={onSchedules}
+          >
+            {labels.schedules}
+          </DropdownMenuItem>
+        );
+      case "goals":
+        return (
+          <DropdownMenuItem
+            key={action}
+            testID="sidebar-goals"
+            leading={goalsLeading}
+            trailing={goalsTrailing}
+            onSelect={onGoals}
+          >
+            {labels.goals}
+          </DropdownMenuItem>
+        );
+      case "archived":
+        return (
+          <DropdownMenuItem
+            key={action}
+            testID="sidebar-archived"
+            leading={archivedLeading}
+            onSelect={onArchived}
+          >
+            {labels.archived}
+          </DropdownMenuItem>
         );
       case "help":
         return (

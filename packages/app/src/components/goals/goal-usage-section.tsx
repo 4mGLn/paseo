@@ -22,7 +22,7 @@ import {
   type UsageLine,
 } from "@/goals/goal-usage";
 import { useHostFeature } from "@/runtime/host-features";
-import { settingsStyles } from "@/styles/settings";
+import { goalRowStyles } from "./row-styles";
 import { useRelativeTimeTick } from "@/usage/use-relative-time-tick";
 import { GoalBar } from "./goal-bar";
 import { fractionTone, MetricRow } from "./goal-progress-panel";
@@ -58,7 +58,7 @@ export function GoalUsageSection({ serverId, goal }: { serverId: string; goal: G
   let breakdown: ReactElement[];
   if (!hasBreakdown) {
     breakdown = [
-      <View key="update" style={settingsStyles.row} testID="goal-usage-update-host">
+      <View key="update" style={goalRowStyles.row} testID="goal-usage-update-host">
         <Text style={styles.muted}>{t("goals.usage.updateHost")}</Text>
       </View>,
     ];

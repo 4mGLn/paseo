@@ -22,6 +22,7 @@ import { useGoalDecisionMutations } from "@/hooks/use-goal-decision-mutations";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { useHostFeature } from "@/runtime/host-features";
 import { settingsStyles } from "@/styles/settings";
+import { goalRowStyles } from "./row-styles";
 import { useRelativeTimeTick } from "@/usage/use-relative-time-tick";
 import { toErrorMessage } from "@/utils/error-messages";
 import { formatDuration } from "@/utils/time";
@@ -156,9 +157,9 @@ function RecoveryCard({
     <SettingsSection title={t("goals.recovery.title")} testID="goal-recovery">
       <SettingsCard>
         <View style={styles.row} testID={`goal-recovery-${recovery.status}`}>
-          <View style={settingsStyles.rowContent}>
-            <Text style={settingsStyles.rowTitle}>{recoveryTitle(t, recovery)}</Text>
-            <Text style={settingsStyles.rowHint}>{meta.join(" · ")}</Text>
+          <View style={goalRowStyles.rowContent}>
+            <Text style={goalRowStyles.rowTitle}>{recoveryTitle(t, recovery)}</Text>
+            <Text style={goalRowStyles.rowHint}>{meta.join(" · ")}</Text>
           </View>
           {/* The reason itself is in the banner above; the card keeps the decision, in one line. */}
           {recovery.decision ? <RecoveryDecisionBlock goal={goal} recovery={recovery} /> : null}
@@ -257,7 +258,7 @@ function RecoveryDecisionBlock({
         <GoalReasonText text={decision.reason} testID="goal-recovery-decision-reason" />
       ) : null}
       {hints.map(([taskId, hint]) => (
-        <Text key={taskId} style={settingsStyles.rowHint} numberOfLines={4}>
+        <Text key={taskId} style={goalRowStyles.rowHint} numberOfLines={4}>
           {t("goals.recovery.hint", { title: titleOf(taskId), hint })}
         </Text>
       ))}
@@ -338,11 +339,11 @@ function DiagnosisCard({
   return (
     <SettingsSection title={t("goals.diagnosis.title")} testID="goal-diagnosis">
       <SettingsCard>
-        <View style={settingsStyles.row} testID={`goal-diagnosis-${view.kind}`}>
-          <View style={settingsStyles.rowContent}>
-            <Text style={settingsStyles.rowTitle}>{t(`goals.diagnosis.kind.${view.kind}`)}</Text>
+        <View style={goalRowStyles.row} testID={`goal-diagnosis-${view.kind}`}>
+          <View style={goalRowStyles.rowContent}>
+            <Text style={goalRowStyles.rowTitle}>{t(`goals.diagnosis.kind.${view.kind}`)}</Text>
             {first ? (
-              <Text style={settingsStyles.rowHint}>
+              <Text style={goalRowStyles.rowHint}>
                 {t(diagnosisRemedyKey(first, goal, verificationRecovery))}
               </Text>
             ) : null}
@@ -355,14 +356,14 @@ function DiagnosisCard({
         {more.map((finding) => (
           <View
             key={finding.kind}
-            style={settingsStyles.row}
+            style={goalRowStyles.row}
             testID={`goal-diagnosis-finding-${finding.kind}`}
           >
-            <View style={settingsStyles.rowContent}>
-              <Text style={settingsStyles.rowTitle}>
+            <View style={goalRowStyles.rowContent}>
+              <Text style={goalRowStyles.rowTitle}>
                 {t(`goals.diagnosis.kind.${finding.kind}`)}
               </Text>
-              <Text style={settingsStyles.rowHint}>
+              <Text style={goalRowStyles.rowHint}>
                 {t(diagnosisRemedyKey(finding, goal, verificationRecovery))}
               </Text>
             </View>
@@ -372,8 +373,8 @@ function DiagnosisCard({
           <DiagnosisTaskRow key={task.taskId} task={task} />
         ))}
         {view.unchanged.length > 0 ? (
-          <View style={settingsStyles.row} testID="goal-diagnosis-unchanged">
-            <View style={settingsStyles.rowContent}>
+          <View style={goalRowStyles.row} testID="goal-diagnosis-unchanged">
+            <View style={goalRowStyles.rowContent}>
               <Text style={styles.meta}>
                 {t("goals.diagnosis.unchanged", { titles: view.unchanged.join(", ") })}
               </Text>
@@ -383,19 +384,19 @@ function DiagnosisCard({
         {view.limits.map((limit) => (
           <View
             key={limit.limit}
-            style={settingsStyles.row}
+            style={goalRowStyles.row}
             testID={`goal-diagnosis-limit-${limit.limit}`}
           >
-            <View style={settingsStyles.rowContent}>
-              <Text style={settingsStyles.rowTitle}>
+            <View style={goalRowStyles.rowContent}>
+              <Text style={goalRowStyles.rowTitle}>
                 {t(`goals.diagnosis.limits.${limit.limit}`)}
               </Text>
-              <Text style={settingsStyles.rowHint}>{limitHint(t, locale, limit)}</Text>
+              <Text style={goalRowStyles.rowHint}>{limitHint(t, locale, limit)}</Text>
             </View>
           </View>
         ))}
-        <View style={settingsStyles.row}>
-          <View style={settingsStyles.rowContent}>
+        <View style={goalRowStyles.row}>
+          <View style={goalRowStyles.rowContent}>
             <Text style={styles.meta}>
               {[
                 t("goals.diagnosis.runsUsed", { used: view.runs.used, max: view.runs.max }),
@@ -436,12 +437,12 @@ function DiagnosisTaskRow({ task }: { task: DiagnosisTaskView }): ReactElement {
     meta.push(t("goals.diagnosis.blocks", { titles: task.blocks.join(", ") }));
   }
   return (
-    <View style={settingsStyles.row} testID={`goal-diagnosis-task-${task.taskId}`}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{task.title}</Text>
-        <Text style={settingsStyles.rowHint}>{meta.join(" · ")}</Text>
+    <View style={goalRowStyles.row} testID={`goal-diagnosis-task-${task.taskId}`}>
+      <View style={goalRowStyles.rowContent}>
+        <Text style={goalRowStyles.rowTitle}>{task.title}</Text>
+        <Text style={goalRowStyles.rowHint}>{meta.join(" · ")}</Text>
         {task.cause === "worker_blocked" || task.cause === "no_answer" ? (
-          <Text style={settingsStyles.rowHint}>
+          <Text style={goalRowStyles.rowHint}>
             {t(`goals.diagnosis.causeRemedy.${task.cause}`)}
           </Text>
         ) : null}

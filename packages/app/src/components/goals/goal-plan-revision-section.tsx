@@ -14,7 +14,7 @@ import {
 } from "@/goals/goal-plan-revisions";
 import { useGoalDecisionMutations } from "@/hooks/use-goal-decision-mutations";
 import { useHostFeature } from "@/runtime/host-features";
-import { settingsStyles } from "@/styles/settings";
+import { goalRowStyles } from "./row-styles";
 import { toErrorMessage } from "@/utils/error-messages";
 import { GoalFeedbackSheet } from "./goal-feedback-sheet";
 import { useKeyedError } from "./use-keyed-error";
@@ -169,9 +169,9 @@ function RevisionRow({
   return (
     <View style={styles.row} testID={`goal-revision-${revision.id}`}>
       <View style={styles.header}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>{revision.reason || source}</Text>
-          <Text style={settingsStyles.rowHint}>{source}</Text>
+        <View style={goalRowStyles.rowContent}>
+          <Text style={goalRowStyles.rowTitle}>{revision.reason || source}</Text>
+          <Text style={goalRowStyles.rowHint}>{source}</Text>
         </View>
         <StatusBadge
           label={status ? t(`goals.revisions.status.${status}`) : revision.status}
@@ -183,7 +183,7 @@ function RevisionRow({
         <GoalRevisionOps goal={goal} ops={revision.ops} compare={compare} />
       ) : null}
       {revision.decisionReason ? (
-        <Text style={settingsStyles.rowHint} numberOfLines={4}>
+        <Text style={goalRowStyles.rowHint} numberOfLines={4}>
           {revision.decisionReason}
         </Text>
       ) : null}
@@ -243,11 +243,11 @@ function RevisionOpLine({ row }: { row: RevisionOpRow }): ReactElement {
       >
         {OP_MARK[row.kind]}
       </Text>
-      <View style={settingsStyles.rowContent}>
+      <View style={goalRowStyles.rowContent}>
         <Text style={styles.opTitle}>
           {t(`goals.revisions.op.${row.kind}`, { id: row.taskId, title: row.title })}
         </Text>
-        {hints.length > 0 ? <Text style={settingsStyles.rowHint}>{hints.join(" · ")}</Text> : null}
+        {hints.length > 0 ? <Text style={goalRowStyles.rowHint}>{hints.join(" · ")}</Text> : null}
       </View>
     </View>
   );

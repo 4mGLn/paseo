@@ -10,7 +10,7 @@ import { goalEventSubject } from "@/goals/goal-derivation";
 import { buildGoalEventFeed, type GoalFeedEntry } from "@/goals/goal-event-feed";
 import { reasonPreview } from "@/goals/goal-recovery";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
-import { settingsStyles } from "@/styles/settings";
+import { goalRowStyles } from "./row-styles";
 
 const COLLAPSED_ENTRIES = 15;
 
@@ -38,7 +38,7 @@ export function GoalActivity({ goal, events }: { goal: Goal; events: GoalEvent[]
   let rows: ReactElement[];
   if (total === 0) {
     rows = [
-      <View key="empty" style={settingsStyles.row}>
+      <View key="empty" style={goalRowStyles.row}>
         <Text style={styles.muted}>{t("goals.detail.noEvents")}</Text>
       </View>,
     ];
@@ -85,8 +85,8 @@ function FeedRow({ entry }: { entry: GoalFeedEntry }): ReactElement {
   const expandedState = useMemo(() => ({ expanded }), [expanded]);
   const content = (
     <>
-      <View style={settingsStyles.rowContent}>
-        <Text style={[settingsStyles.rowTitle, toneStyle(entry.tone)]}>
+      <View style={goalRowStyles.rowContent}>
+        <Text style={[goalRowStyles.rowTitle, toneStyle(entry.tone)]}>
           {sentence}
           {entry.count > 1 ? (
             <Text style={styles.muted}> {t("goals.events.repeated", { n: entry.count })}</Text>
@@ -94,7 +94,7 @@ function FeedRow({ entry }: { entry: GoalFeedEntry }): ReactElement {
         </Text>
         {preview ? (
           <Text
-            style={settingsStyles.rowHint}
+            style={goalRowStyles.rowHint}
             numberOfLines={preview.canExpand && !expanded ? 2 : undefined}
           >
             {expanded ? preview.full : preview.summary}
@@ -105,7 +105,7 @@ function FeedRow({ entry }: { entry: GoalFeedEntry }): ReactElement {
     </>
   );
   if (!preview?.canExpand) {
-    return <View style={settingsStyles.row}>{content}</View>;
+    return <View style={goalRowStyles.row}>{content}</View>;
   }
   return (
     <PressHighlight
@@ -122,7 +122,7 @@ function FeedRow({ entry }: { entry: GoalFeedEntry }): ReactElement {
 }
 
 function feedRowStyle({ pressed }: PressableStateCallbackType) {
-  return [settingsStyles.row, pressed && styles.rowPressed];
+  return [goalRowStyles.row, pressed && styles.rowPressed];
 }
 
 function toneStyle(tone: GoalFeedEntry["tone"]) {
@@ -138,11 +138,11 @@ function toneStyle(tone: GoalFeedEntry["tone"]) {
 function RawEventRow({ event }: { event: GoalEvent }): ReactElement {
   const subject = goalEventSubject(event);
   return (
-    <View style={settingsStyles.row}>
-      <View style={settingsStyles.rowContent}>
+    <View style={goalRowStyles.row}>
+      <View style={goalRowStyles.rowContent}>
         <Text style={styles.code}>{event.type}</Text>
         {subject ? (
-          <Text style={settingsStyles.rowHint} numberOfLines={4}>
+          <Text style={goalRowStyles.rowHint} numberOfLines={4}>
             {subject}
           </Text>
         ) : null}

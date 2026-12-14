@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
 import { visibleChangeSets } from "@/goals/goal-tasks";
 import { useGoalMutations } from "@/hooks/use-goal-mutations";
-import { settingsStyles } from "@/styles/settings";
+import { goalRowStyles } from "./row-styles";
 import { toErrorMessage } from "@/utils/error-messages";
 import { GoalFeedbackSheet } from "./goal-feedback-sheet";
 
@@ -157,9 +157,9 @@ function ChangeSetRow({
   return (
     <View style={styles.row} testID={`goal-change-set-${changeSet.id}`}>
       <View style={styles.header}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>{taskTitle(goal, changeSet)}</Text>
-          <Text style={settingsStyles.rowHint}>{[fileSummary, changeSet.branch].join(" · ")}</Text>
+        <View style={goalRowStyles.rowContent}>
+          <Text style={goalRowStyles.rowTitle}>{taskTitle(goal, changeSet)}</Text>
+          <Text style={goalRowStyles.rowHint}>{[fileSummary, changeSet.branch].join(" · ")}</Text>
         </View>
         <StatusBadge
           label={t(`goals.changeSetStatus.${changeSet.status}`)}
@@ -188,7 +188,7 @@ function ChangeSetRow({
         </View>
       ) : null}
       {note ? (
-        <Text style={settingsStyles.rowHint} numberOfLines={6}>
+        <Text style={goalRowStyles.rowHint} numberOfLines={6}>
           {note}
         </Text>
       ) : null}

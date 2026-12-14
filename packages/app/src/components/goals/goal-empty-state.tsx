@@ -8,7 +8,7 @@ import { SettingsCard, SettingsSection } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { GOAL_TEMPLATES, type GoalTemplate } from "@/goals/goal-templates";
-import { settingsStyles } from "@/styles/settings";
+import { goalRowStyles } from "./row-styles";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 
 const ThemedChevronRight = withUnistyles(ChevronRight);
@@ -65,7 +65,7 @@ function TemplateRow({
   const handlePress = useCallback(() => onTemplate(template), [onTemplate, template]);
   const rowStyle = useCallback(
     ({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => [
-      settingsStyles.row,
+      goalRowStyles.row,
       hovered && styles.rowHovered,
       pressed && styles.rowPressed,
     ],
@@ -78,11 +78,9 @@ function TemplateRow({
       accessibilityRole="button"
       testID={`goal-template-${template.id}`}
     >
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{t(`goals.templates.${template.id}.title`)}</Text>
-        <Text style={settingsStyles.rowHint}>
-          {t(`goals.templates.${template.id}.description`)}
-        </Text>
+      <View style={goalRowStyles.rowContent}>
+        <Text style={goalRowStyles.rowTitle}>{t(`goals.templates.${template.id}.title`)}</Text>
+        <Text style={goalRowStyles.rowHint}>{t(`goals.templates.${template.id}.description`)}</Text>
       </View>
       <ThemedChevronRight size={ICON_SIZE.sm} uniProps={mutedColorMapping} />
     </PressHighlight>
