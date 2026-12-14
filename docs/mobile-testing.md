@@ -35,6 +35,35 @@ PASEO_MOBILE_E2E_METRO_PORT=62093 npm run test:e2e:mobile
 
 [native-terminal-basic.ios.ad](../packages/app/e2e/mobile/agent-device/native-terminal-basic.ios.ad) and [native-terminal-basic.android.ad](../packages/app/e2e/mobile/agent-device/native-terminal-basic.android.ad) are the smallest examples. Each opens a fresh terminal, types a command at zero delay, submits it, and asserts its distinct output. The app must be connected to a daemon with an active workspace.
 
+For Android background fold recovery, install the release APK on a foldable AVD, open a
+connected workspace, close the keyboard, and run:
+
+```bash
+ANDROID_SERIAL=emulator-5574 node packages/app/e2e/mobile/fold/android.mjs
+```
+
+The AVD must expose `CLOSED` and `OPENED` device states. The test backgrounds the app,
+changes posture, resumes immediately, and asserts compact/wide workspace controls without
+restarting the process. It writes snapshots and native failure state under
+`.dev/agent-device-artifacts/android-fold`. Set `PASEO_MOBILE_APP_ID=sh.paseo` for a
+production package. This needs a native rebuild when the Unistyles patch changes; a Metro
+reload cannot update it.
+
+To check the first Android composer tap after pinch-to-zoom, install the rebuilt
+APK and connect it to a chat whose latest assistant message contains a visible
+Markdown image. For example, put `picture.png` in the agent workspace and have
+the assistant reply with `![Test image](picture.png)`. Set `CHAT_URL` to the
+chat's Paseo deep link and run from the repository root:
+
+```bash
+agent-device test packages/app/e2e/mobile/composer-keyboard/lightbox-pinch.android.ad \
+  --platform android --serial emulator-5554 -e APP_ID=sh.paseo -e "CHAT_URL=$CHAT_URL"
+```
+
+Use `APP_ID=sh.paseo.debug` for a development build. If the image has different
+alt text, pass it with `-e IMAGE_LABEL="..."`. The test pinches the image, closes
+it, types in the composer, and checks that a single Attach tap opens Upload file.
+
 For Android keyboard continuity, run the current checkout in the app, open an idle terminal
 with an empty prompt, hide its keyboard, and run:
 
@@ -98,7 +127,18 @@ With a Codex draft selected, set `_SCENARIO=growth` on a 402pt-wide iPhone to
 check live wrapping, shrinking, the 12pt anchor gap, and command insertion. Set
 `_SCENARIO=previews` on an SE-sized iPhone to check long and short descriptions
 under an eight-line draft, selection with the keyboard shown and hidden, and
-file mentions. These scenarios only need `_SERVER_ID` and `_WORKSPACE_ID`;
+file mentions. Set `_SCENARIO=controls` to tap the attach button and the model
+selector with a 3pt drag while the keyboard is open, then check that a wide
+layout's model popover clears both the trigger and the keyboard. Run it on an
+iPhone and on the iPhone Duo unfolded. Set `_SCENARIO=fullscreen` to toggle an
+eight-line draft in and out of fullscreen with the keyboard open, on a workspace
+draft tab and on New workspace. Every toggle must keep the keyboard, fullscreen
+must cover the screen behind the keyboard with Send above it, and exit must
+return the composer to its resting place. It then records the screen through
+eight toggles and fails if any frame draws Send anywhere but its inline or its
+fullscreen place; snapshots are a second apart and cannot see one wrong frame.
+The recording needs `ffmpeg` on the PATH and reads the booted simulator unless
+`_UDID` is set. These scenarios only need `_SERVER_ID` and `_WORKSPACE_ID`;
 `_UDID` selects an exact simulator and `_ARTIFACTS_DIR` overrides the output path.
 
 The Android sidebar scroll-retention flow requires a connected host with enough
@@ -121,6 +161,16 @@ For iOS, compare the scrolled row's screen bounds and screenshots across reopeni
 Agent Device's iOS visibility lookup includes offscreen scroll descendants, so
 its `assertNotVisible` cannot establish the starting scroll position for this flow.
 
+To check that a tap on a sidebar section header's label folds the section on Android, open the
+phone sidebar with Pinned, Workspaces and any Plugins expanded and their headers on screen, then run:
+
+```bash
+ANDROID_SERIAL=emulator-5554 node packages/app/e2e/mobile/sidebar-section-header/android.mjs
+```
+
+It taps each label, then each bar's empty middle, folding every section and opening it again. A
+browser test cannot catch this: web honours `pointerEvents` on text and Android does not.
+
 On a Play-image emulator, disable Gmail and Calendar first. Their welcome
 screens launch on their own, take input focus, and the run fails with
 `IME did not become visible` while the app still looks focused:
@@ -138,7 +188,7 @@ Existing Maestro flows live in `packages/app/maestro/`. Agent Device can execute
 
 ### Existing flows
 
-Maestro flows live in `packages/app/maestro/`. Reusable sub-flows live in `packages/app/maestro/flows/`.
+Maestro flows live in `packages/app/maestro/`. Reusable sub-flows live in `packages/app/maestro/flows/`. The Goals flows and their preconditions are in [the Maestro README](../packages/app/maestro/README.md#goals); the device checks they cannot make are in [Goals native checks](goals.md#native-checks).
 
 Run a flow:
 
@@ -164,15 +214,15 @@ Use `testID` or `nativeID` on components, then target with `id:` in flows. Prefe
 
 ```tsx
 // Component
-<Pressable testID="sidebar-sessions" onPress={onPress}>
+<Pressable testID="sidebar-schedules" onPress={onPress}>
 ```
 
 ```yaml
 # Flow
 - tapOn:
-    id: "sidebar-sessions"
+    id: "sidebar-schedules"
 - assertVisible:
-    id: "sidebar-sessions"
+    id: "sidebar-schedules"
 ```
 
 ### Conditional steps
@@ -183,7 +233,7 @@ Use `runFlow:when:visible` for steps that should only execute when a specific el
 - runFlow:
     when:
       visible:
-        id: "sidebar-sessions"
+        id: "sidebar-schedules"
     commands:
       - swipe:
           direction: LEFT
@@ -438,18 +488,9 @@ Regular `View` components can safely use Unistyles dynamic styles — the confli
 
 ## Native Chat Stream Layout
 
-The native agent stream uses an inverted `FlatList`, so chat layout has three coordinate systems:
-
-- chronological stream order
-- strategy-ordered array order
-- native inverted cell visual order
-
 Do not compute stream neighbors, history/live-head seams, turn footer ownership, assistant block spacing, or tool sequence endings inside React render loops. Those policies live in `packages/app/src/agent-stream/layout.ts` and are unit-tested without React Native rendering.
 
-Platform-specific stream edges belong on `StreamStrategy`:
-
-- forward web uses the last history item as the history/live-head boundary and renders content before a footer
-- native inverted uses the first history item as the history/live-head boundary and compensates for inverted cell child order
+Platform-specific stream edges belong on `StreamStrategy`. Web and native both render in chronological order, so both use the last history item as the history/live-head boundary and render content before a footer.
 
 If a chat footer looks duplicated or appears above the assistant message on mobile, start with `packages/app/src/agent-stream/layout.test.ts`. Do not add a React Native renderer test for this class of bug; make the pure layout invariant fail first.
 

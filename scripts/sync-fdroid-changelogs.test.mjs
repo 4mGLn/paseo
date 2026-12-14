@@ -33,6 +33,7 @@ function readChangelogFile(dir, versionCode, locale = "en-US") {
 // ship with, so the filenames have to track them exactly.
 test("derives one version code per published ABI", () => {
   assert.equal(getNativeReleaseVersion("0.2.2").androidVersionCode, 2002);
+  assert.deepEqual(getNativeReleaseVersion("0.2.2-mgln-dev"), getNativeReleaseVersion("0.2.2"));
   assert.deepEqual(getFdroidVersionCodes("0.2.2"), [
     { abi: "armeabi-v7a", versionCode: 20021 },
     { abi: "arm64-v8a", versionCode: 20022 },
@@ -273,6 +274,28 @@ test("preserves the standalone 0.1.96 Android notice", () => {
   const contents = formatFdroidChangelog(entry.split("\n"));
   assert.match(contents, /This release only fixes an Android issue/);
   assert.equal(contents.includes("_This release"), false);
+});
+
+test("leads with an entry's highlights and spends the budget on them first", () => {
+  const highlight = (name) =>
+    `- **${name}:** ${"A highlight a user would name first. ".repeat(4).trim()} ([#1](https://github.com/getpaseo/paseo/pull/1))`;
+  const contents = formatFdroidChangelog(
+    [
+      highlight("First"),
+      highlight("Second"),
+      highlight("Third"),
+      "",
+      "### Fixed",
+      "",
+      "- Fixed a crash",
+    ],
+    { limit: CHANGELOG_CHARACTER_LIMIT },
+  );
+
+  assert.match(contents, /^- First: A highlight a user would name first\./);
+  assert.match(contents, /\n- Second: /);
+  assert.equal(contents.includes("Fixed a crash"), false);
+  assert.ok(contents.length <= CHANGELOG_CHARACTER_LIMIT);
 });
 
 test("--check fails when the generated files are missing or stale", () => {

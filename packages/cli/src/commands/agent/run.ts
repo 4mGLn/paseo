@@ -54,7 +54,10 @@ export function addRunOptions(cmd: Command): Command {
       )
       .option("--worktree-slug <slug>", "Managed worktree path slug")
       .option("--new-branch <name>", "New branch name for branch-off mode")
-      .option("--base <ref>", "Base ref for branch-off mode")
+      .option(
+        "--base <ref>",
+        "Base ref for branch-off mode. A bare branch resolves remote-first; use refs/heads/<name> for local commits",
+      )
       .option("--branch <name>", "Existing branch for checkout-branch mode")
       .option("--pr-number <n>", "Pull request or change request number for checkout-pr mode")
       .option("--forge <forge>", "Forge for checkout-pr mode")
@@ -80,6 +83,10 @@ export function addRunOptions(cmd: Command): Command {
         "Add label(s) to the agent (can be used multiple times)",
         collectMultiple,
         [],
+      )
+      .option(
+        "--team <name>",
+        "Start the agent as the lead of a team from daemon.teams (see paseo agent teams)",
       )
       .option(
         "--wait-timeout <duration>",
@@ -137,6 +144,7 @@ export interface AgentRunOptions extends CommandOptions {
   cwd?: string;
   env?: string[];
   label?: string[];
+  team?: string;
   waitTimeout?: string;
   outputSchema?: string;
 }
@@ -648,6 +656,7 @@ export async function runRunCommand(
             images,
             env: requestEnv,
             labels: Object.keys(labels).length > 0 ? labels : undefined,
+            team: options.team,
           });
         } else {
           await client.sendMessage(structuredAgent.id, structuredPrompt);
@@ -718,6 +727,7 @@ export async function runRunCommand(
       images,
       env: requestEnv,
       labels: Object.keys(labels).length > 0 ? labels : undefined,
+      team: options.team,
     });
 
     // Default run behavior is foreground: wait for completion unless --no-wait is set.

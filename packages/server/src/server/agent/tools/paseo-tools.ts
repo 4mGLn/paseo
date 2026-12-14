@@ -1,5 +1,15 @@
-import type { FinishSubscriptions, FinishRegistration } from "../finish-subscriptions/index.js";
+import type { ChangeRequestWatches } from "../change-request-watches/index.js";
+import { changeRequestStatusSchema } from "../../../services/change-request-source.js";
+import { randomUUID } from "node:crypto";
+import { registerPluginTools } from "./plugin-tools.js";
+import type {
+  FinishNotificationHold,
+  FinishRegistration,
+  FinishSubscriptions,
+  WaitDeliveredOutcome,
+} from "../finish-subscriptions/index.js";
 import type { AgentMessageDelivery } from "../agent-messages/index.js";
+import type { AgentMessageReceipt } from "../agent-messages/delivery.js";
 import {
   createHostResolver,
   HostOperationRejectedError,
@@ -10,29 +20,49 @@ import {
 import { AgentDirectory } from "../directory.js";
 import { stat } from "node:fs/promises";
 import { z } from "zod";
+import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { ensureValidJson } from "../../json-utils.js";
+import { CompactUsageReportSchema, projectCompactUsageReport } from "./usage-projection.js";
+import type { TargetUsageReport } from "../../plugins/usage-sources/index.js";
+import { applyRecordPatch } from "../../record-patch.js";
 import type { Logger } from "pino";
 
 import type { AgentMode, AgentProvider, AgentSessionConfig } from "../agent-sdk-types.js";
-import type { AgentManager } from "../agent-manager.js";
-import { ActiveTurnBehaviorSchema, AgentProfileSchema } from "@getpaseo/protocol/messages";
+import type { AgentManager, ManagedAgent } from "../agent-manager.js";
+import {
+  ActiveTurnBehaviorSchema,
+  AgentActiveTurnBehaviorSchema,
+  AgentProfileSchema,
+  type DaemonPermission,
+} from "@getpaseo/protocol/messages";
 import type { DaemonConfigStore } from "../../daemon-config-store.js";
+import { normalizeDaemonToolGroups, type ResolvedDaemonToolsConfig } from "../../tools-config.js";
+import {
+  BUILTIN_TOOL_METADATA,
+  isBuiltInToolGroup,
+  isToolAllowedInScope,
+  type BuiltInToolName,
+} from "./tool-metadata.js";
+import { featuresFromControls } from "@getpaseo/protocol/option-controls";
 import {
   AgentFeatureSchema,
   AgentPermissionRequestPayloadSchema,
-  AgentListItemPayloadSchema,
   AgentPermissionResponseSchema,
   AgentSnapshotPayloadSchema,
   WorkspaceScriptPayloadSchema,
 } from "../../messages.js";
+import { buildStoredAgentPayload, toAgentPayload } from "../agent-projections.js";
 import {
-  buildStoredAgentPayload,
-  selectAgentListItems,
-  toAgentPayload,
-} from "../agent-projections.js";
+  AgentDiscoveryItemSchema,
+  toAgentMcpListItem,
+  toWorkspaceMcpInspectPayload,
+  toWorkspaceMcpListItem,
+  WorkspaceDiscoveryItemSchema,
+  WorkspaceInspectPayloadSchema,
+} from "../discovery-projections.js";
 import { summarizeAgentActivity } from "../activity-curator.js";
-import type { AgentStorage } from "../agent-storage.js";
-import { AgentNotFoundError, ensureAgentLoaded } from "../agent-loading.js";
+import type { AgentStorage, StoredAgentRecord } from "../agent-storage.js";
+import { AgentNotFoundError, loadAgentHistory } from "../agent-loading.js";
 import { isStoredAgentProviderAvailable } from "../../persistence-hooks.js";
 import {
   archiveByScope,
@@ -41,6 +71,7 @@ import {
   type ArchiveDependencies,
 } from "../../workspace-archive-service.js";
 import { createAgentCommand } from "../create-agent/create.js";
+import { inheritWorkspaceBackground } from "../create-agent/intent.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js";
 import type { FirstAgentContext } from "../../messages.js";
 import { everyMsToFiveFieldCron } from "@getpaseo/protocol/schedule/cadence";
@@ -51,6 +82,7 @@ import { TerminalInputModeTracker } from "@getpaseo/protocol/terminal-input-mode
 import type { CreatePaseoWorktreeWorkflowFn } from "../../worktree-session.js";
 import { computeNextRunAt, validateScheduleCadence } from "../../schedule/cron.js";
 import {
+  InvalidScheduleIdError,
   ScheduleNotFoundError,
   ScheduleStateConflictError,
   type ScheduleService,
@@ -80,6 +112,8 @@ import {
   sendPromptToAgent,
   waitForAgentRunStartWithTimeout,
 } from "../agent-prompt.js";
+import type { AgentPermissionRequest } from "../agent-sdk-types.js";
+import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 import { respondToAgentPermission } from "../permission-response.js";
 import {
   archiveAgentCommand,
@@ -90,11 +124,20 @@ import {
 } from "../lifecycle-command.js";
 import type { ForgeService } from "../../../services/forge-service.js";
 import type { WorkspaceGitService } from "../../workspace-git-service.js";
-import type {
-  PersistedWorkspaceRecord,
-  ProjectRegistry,
-  WorkspaceRegistry,
+import {
+  type PersistedWorkspaceRecord,
+  type ProjectRegistry,
+  resolveProjectDisplayName,
+  resolveWorkspaceDisplayName,
+  type WorkspaceRegistry,
 } from "../../workspace-registry.js";
+import { checkoutFromPersistedWorkspacePlacement } from "../../workspace-registry-model.js";
+import {
+  projectWorkspaceDescriptorRecord,
+  resolveWorkspaceDescriptorName,
+  WorkspaceDirectory,
+} from "../../workspace-directory.js";
+import type { WorkspaceRuntimeStore } from "../../workspace-runtime-store/index.js";
 import { resolveWorktreeSourceCwd } from "../../workspace-source.js";
 import type { WorkspaceScriptsService } from "../../session/workspace-scripts/workspace-scripts-service.js";
 import {
@@ -113,10 +156,32 @@ import {
   type PaseoToolResult,
 } from "./types.js";
 import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-config";
+import { PlanRevisionOpSchema, TaskSpecSchema } from "@getpaseo/protocol/goal/types";
+import { GoalNotFoundError, type GoalService } from "../../goal/goal-service.js";
+import { GoalTransitionError } from "../../goal/goal-reducer.js";
+import { PlanRevisionError } from "../../goal/plan-revision.js";
 import { isPaseoToolEnabled } from "../paseo-tool-policy.js";
+import {
+  AGENT_TEAM_LABEL,
+  AGENT_TEAM_ROLE_LABEL,
+  AGENT_TEAM_RUN_LABEL,
+  DAEMON_OWNED_TEAM_LABELS,
+  resolveTeamRunId,
+  type AgentTeamsConfig,
+} from "../agent-teams.js";
+import {
+  defaultTeamMessageLimiter,
+  TEAM_MESSAGE_MAX_LENGTH,
+  type TeamMessageLimiter,
+} from "../team-messaging.js";
+import { createAgentCallerPolicy } from "../agent-caller-policy.js";
 
 export interface PaseoToolHostDependencies {
+  resolveTargetUsageReports?: (
+    targets: { provider: string; model?: string }[],
+  ) => Promise<TargetUsageReport[][]>;
   agentMessages?: () => AgentMessageDelivery;
+  changeRequestWatches?: ChangeRequestWatches;
   finishSubscriptions?: () => FinishSubscriptions;
   serverId?: string;
   hosts?: () => ToolHosts;
@@ -125,6 +190,8 @@ export interface PaseoToolHostDependencies {
   terminalManager?: TerminalManager | null;
   getDaemonTcpPort?: () => number | null;
   scheduleService?: ScheduleService | null;
+  /** Lets a goal's Lead revise its running plan (goal_revise_plan). */
+  goalService?: Pick<GoalService, "revisePlan"> | null;
   providerSnapshotManager: ProviderSnapshotManager;
   daemonConfigStore?: Pick<DaemonConfigStore, "get">;
   github?: ForgeService;
@@ -133,32 +200,50 @@ export interface PaseoToolHostDependencies {
     "getSnapshot" | "listWorktrees" | "resolveRepoRoot" | "invalidateWorktrees"
   >;
   findWorkspaceIdForCwd?: ArchiveDependencies["findWorkspaceIdForCwd"];
+  worktreeManagers?: ArchiveDependencies["worktreeManagers"];
+  workspaceArchiveOperations?: ArchiveDependencies["workspaceArchiveOperations"];
+  assertWorkspaceAutomationAllowed?: ArchiveDependencies["assertWorkspaceAutomationAllowed"];
+  isCheckoutUntrusted?: ArchiveDependencies["isCheckoutUntrusted"];
   listActiveWorkspaces?: ArchiveDependencies["listActiveWorkspaces"];
   archiveWorkspaceRecord?: ArchiveDependencies["archiveWorkspaceRecord"];
   emitWorkspaceUpdatesForWorkspaceIds?: ArchiveDependencies["emitWorkspaceUpdatesForWorkspaceIds"];
-  workspaceRegistry?: Pick<WorkspaceRegistry, "get" | "list" | "upsert">;
+  workspaceRegistry?: Pick<WorkspaceRegistry, "get" | "listActive" | "upsert" | "update">;
   projectRegistry?: Pick<ProjectRegistry, "get" | "list">;
+  workspaceRuntimeStore?: WorkspaceRuntimeStore;
+  getArchivingAt?: (workspaceId: string) => string | null;
   createDirectoryWorkspace?: (
     cwd: string,
     title?: string | null,
     projectId?: string,
-    context?: { background?: boolean; callerWorkspaceId?: string },
+    context?: {
+      background?: boolean;
+      callerWorkspaceId?: string;
+      metadata?: Record<string, JsonValue>;
+    },
   ) => Promise<PersistedWorkspaceRecord>;
   workspaceScripts?: Pick<WorkspaceScriptsService, "list" | "launch" | "stop">;
   markWorkspaceArchiving?: ArchiveDependencies["markWorkspaceArchiving"];
   clearWorkspaceArchiving?: ArchiveDependencies["clearWorkspaceArchiving"];
+  lifecycle?: ArchiveDependencies["lifecycle"];
   createPaseoWorktree?: CreatePaseoWorktreeWorkflowFn;
   // Mints a fresh directory workspace for a cwd and returns its id.
   ensureWorkspaceForCreate?: (
     cwd: string,
     firstAgentContext?: FirstAgentContext,
-    context?: { callerWorkspaceId?: string },
+    context?: { background?: boolean; callerWorkspaceId?: string },
   ) => Promise<string>;
+  toolsConfig?: ResolvedDaemonToolsConfig;
+  allowedPermissions?: ReadonlySet<DaemonPermission>;
+  // COMPAT(legacyBrowserToolsOption): added in v0.18.2, prefer toolsConfig.groups.browser.
   browserToolsEnabled?: boolean;
   browserToolsBroker?: BrowserToolsBroker | null;
   paseoToolPolicy?: ProviderPaseoToolsPolicy;
   paseoHome?: string;
   worktreesRoot?: string;
+  /** Current daemon.teams. Gates list_team_members and send_team_message. */
+  getAgentTeams?: () => AgentTeamsConfig | undefined;
+  /** Defaults to one limiter shared by the whole daemon process. */
+  teamMessageLimiter?: TeamMessageLimiter;
   /**
    * ID of the agent that is using this tool catalog.
    * Used for cwd/mode inheritance when agents spawn child agents.
@@ -185,7 +270,19 @@ interface ProviderSummary {
   error?: string;
 }
 
+const FULL_AGENT_UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+const AGENT_ID_INPUT_SCHEMA = z
+  .string()
+  .describe("Full agent UUID or a unique ID prefix (for example, from list_agents or paseo ls).");
+
+function formatAmbiguousAgentMatches(ids: readonly string[]): string {
+  const preview = ids.slice(0, 5).join(", ");
+  return ids.length > 5 ? `${preview}, …` : preview;
+}
+
 const WorkspaceAutomationSummarySchema = z.object({
+  parentWorkspaceId: z.string().optional(),
   workspaceId: z.string(),
   projectId: z.string(),
   cwd: z.string(),
@@ -193,6 +290,7 @@ const WorkspaceAutomationSummarySchema = z.object({
   kind: z.enum(["directory", "local_checkout", "worktree"]),
   title: z.string().nullable(),
   background: z.boolean().optional(),
+  metadata: z.record(z.string(), z.unknown()),
 });
 
 function toWorkspaceAutomationSummary(workspace: PersistedWorkspaceRecord) {
@@ -204,7 +302,36 @@ function toWorkspaceAutomationSummary(workspace: PersistedWorkspaceRecord) {
     kind: workspace.kind,
     title: workspace.title,
     background: workspace.background,
+    parentWorkspaceId: workspace.parentWorkspaceId,
+    metadata: workspace.metadata ?? {},
   };
+}
+
+function validateWorkspaceMetadataPatch(
+  metadata: Record<string, unknown>,
+): Record<string, JsonValue> {
+  try {
+    const serialized = JSON.stringify(metadata, (_key, value) => {
+      if (typeof value === "number" && !Number.isFinite(value)) {
+        throw new PaseoToolInputError("Invalid metadata value: numbers must be finite");
+      }
+      if (
+        value === undefined ||
+        typeof value === "function" ||
+        typeof value === "symbol" ||
+        typeof value === "bigint"
+      ) {
+        throw new PaseoToolInputError("Invalid metadata value: values must be JSON-serializable");
+      }
+      return value;
+    });
+    return JSON.parse(serialized) as Record<string, JsonValue>;
+  } catch (error) {
+    if (error instanceof PaseoToolInputError) throw error;
+    throw new PaseoToolInputError(
+      `Invalid metadata value: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }
 
 type WorkspaceWorktreeMode = "branch-off" | "checkout-branch" | "checkout-pr";
@@ -231,6 +358,240 @@ function assertOptionsAbsent(
   if (options.some(([, value]) => value !== undefined)) {
     throw new PaseoToolInputError(message);
   }
+}
+
+const WAIT_FOR_AGENT_DEFAULT_TIMEOUT_SECONDS = 600;
+const WAIT_FOR_AGENT_MIN_TIMEOUT_SECONDS = 1;
+const WAIT_FOR_AGENT_MAX_TIMEOUT_SECONDS = 1800;
+const WAIT_FOR_AGENT_MESSAGE_LIMIT = 4000;
+
+type WaitForAgentOutcome = "finished" | "error" | "permission_requested" | "timeout" | "closed";
+
+interface WaitForAgentResultInput {
+  outcome: WaitForAgentOutcome;
+  agentId: string;
+  agentStatus: string;
+  lastMessage: string | null;
+  permission?: AgentPermissionRequest | null;
+}
+
+function toWaitForAgentTurnOutcome(agentStatus: string): WaitForAgentOutcome {
+  if (agentStatus === "error") return "error";
+  if (agentStatus === "closed") return "closed";
+  return "finished";
+}
+
+function buildWaitForAgentResult(input: WaitForAgentResultInput): PaseoToolResult {
+  const message = input.lastMessage?.trim() ?? null;
+  const truncated = message !== null && message.length > WAIT_FOR_AGENT_MESSAGE_LIMIT;
+  const guidance: Record<WaitForAgentOutcome, string> = {
+    finished: "The agent's turn ended. lastMessage is its final response.",
+    error: "The agent's turn failed. Inspect it with get_agent_activity.",
+    permission_requested:
+      "The agent is blocked on a permission request. Answer it with respond_to_permission using agentId and requestId, then call wait_for_agent again.",
+    timeout:
+      "The wait timed out. The agent is still running; call wait_for_agent again to keep waiting.",
+    closed: "The agent was closed or archived and will not run further.",
+  };
+  return {
+    content: [],
+    structuredContent: ensureValidJson({
+      status: input.outcome,
+      agentId: input.agentId,
+      agentStatus: input.agentStatus,
+      lastMessage: truncated ? message.slice(0, WAIT_FOR_AGENT_MESSAGE_LIMIT) : message,
+      lastMessageTruncated: truncated,
+      ...(input.permission
+        ? {
+            permission: {
+              agentId: input.agentId,
+              requestId: input.permission.id,
+              request: sanitizePermissionRequest(input.permission),
+            },
+          }
+        : {}),
+      guidance: truncated
+        ? `${guidance[input.outcome]} lastMessage was truncated; use get_agent_activity for the full response.`
+        : guidance[input.outcome],
+    }),
+  };
+}
+
+interface WaitForSubagentTurnParams {
+  agentManager: AgentManager;
+  agentId: string;
+  /** Keeps finish notifications for this caller/child pair from repeating the wait's result. */
+  hold: FinishNotificationHold;
+  timeoutSeconds: number;
+  signal?: AbortSignal;
+  observesTurn: boolean;
+}
+
+async function waitForSubagentTurn(params: WaitForSubagentTurnParams): Promise<PaseoToolResult> {
+  const { agentManager, agentId, hold, timeoutSeconds, signal, observesTurn } = params;
+  const timeoutAbort = new AbortController();
+  const closedAbort = new AbortController();
+  const timer = setTimeout(() => timeoutAbort.abort(), timeoutSeconds * 1000);
+  const unsubscribeClosed = agentManager.subscribe(
+    (event) => {
+      if (event.type === "agent_state" && event.agent.lifecycle === "closed") {
+        closedAbort.abort();
+      }
+    },
+    { agentId, replayState: false },
+  );
+  let delivered: WaitDeliveredOutcome | null = null;
+  try {
+    const result = await agentManager.waitForAgentEvent(agentId, {
+      waitForActive: true,
+      signal: AbortSignal.any([
+        timeoutAbort.signal,
+        closedAbort.signal,
+        ...(signal ? [signal] : []),
+      ]),
+    });
+    if (result.permission) {
+      delivered = { kind: "permission", requestId: result.permission.id };
+      return buildWaitForAgentResult({
+        outcome: "permission_requested",
+        agentId,
+        agentStatus: result.status,
+        lastMessage: result.lastMessage,
+        permission: result.permission,
+      });
+    }
+    if (observesTurn) {
+      delivered = { kind: "terminal" };
+    }
+    return buildWaitForAgentResult({
+      outcome: toWaitForAgentTurnOutcome(result.status),
+      agentId,
+      agentStatus: result.status,
+      lastMessage: result.lastMessage,
+    });
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error;
+    }
+    if (closedAbort.signal.aborted) {
+      if (observesTurn) {
+        delivered = { kind: "terminal" };
+      }
+      return buildWaitForAgentResult({
+        outcome: "closed",
+        agentId,
+        agentStatus: "closed",
+        lastMessage: await agentManager.getLastAssistantMessage(agentId),
+      });
+    }
+    if (timeoutAbort.signal.aborted) {
+      return buildWaitForAgentResult({
+        outcome: "timeout",
+        agentId,
+        agentStatus: agentManager.getAgent(agentId)?.lifecycle ?? "closed",
+        lastMessage: await agentManager.getLastAssistantMessage(agentId),
+      });
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    unsubscribeClosed();
+    hold.settle(delivered);
+  }
+}
+
+/**
+ * Drops daemon-owned team labels a caller tried to set, then stamps the team
+ * run the caller belongs to, so membership cannot be forged through labels.
+ */
+function withDaemonOwnedTeamLabels(
+  labels: Record<string, string> | undefined,
+  teamRunId: string | null,
+): Record<string, string> | undefined {
+  const kept = Object.fromEntries(
+    Object.entries(labels ?? {}).filter(([key]) => !DAEMON_OWNED_TEAM_LABELS.includes(key)),
+  );
+  if (teamRunId) kept[AGENT_TEAM_RUN_LABEL] = teamRunId;
+  return Object.keys(kept).length > 0 ? kept : undefined;
+}
+
+/**
+ * Agent-scoped callers cannot set daemon-owned `paseo.*` labels: parentage,
+ * team membership, schedule and goal markers all drive ownership checks.
+ * The team role is the one exception; the roster tells the chat to set it.
+ */
+function assertAgentSettableLabels(labels: Record<string, string> | undefined): void {
+  const reserved = Object.keys(labels ?? {}).filter(
+    (key) => key.startsWith("paseo.") && key !== AGENT_TEAM_ROLE_LABEL,
+  );
+  if (reserved.length > 0) {
+    throw new PaseoToolInputError(
+      `Labels ${reserved.join(", ")} are set by the daemon and cannot be changed (reserved Paseo labels); agents may only set ${AGENT_TEAM_ROLE_LABEL} among paseo.* labels`,
+    );
+  }
+}
+
+interface TeamAgentView {
+  id: string;
+  title: string | null;
+  labels: Record<string, string>;
+  provider: string;
+  status: string;
+  archived: boolean;
+  internal: boolean;
+}
+
+function toTeamAgentView(
+  live: ManagedAgent | null,
+  record: StoredAgentRecord | null,
+): TeamAgentView | null {
+  if (live) {
+    return {
+      id: live.id,
+      title: record?.title ?? live.config.title ?? null,
+      labels: live.labels,
+      provider: live.provider,
+      status: live.lifecycle,
+      archived: Boolean(record?.archivedAt),
+      internal: Boolean(live.internal),
+    };
+  }
+  if (!record) return null;
+  return {
+    id: record.id,
+    title: record.title ?? null,
+    labels: record.labels,
+    provider: record.provider,
+    status: record.lastStatus,
+    archived: Boolean(record.archivedAt),
+    internal: Boolean(record.internal),
+  };
+}
+
+type TeamMessageOutcome = "delivered" | "queued" | "failed";
+
+function describeTeamMessageDisposition(disposition: PromptDispatchDisposition | "queued"): {
+  outcome: TeamMessageOutcome;
+  detail: string;
+} {
+  if (disposition === "queued") {
+    return {
+      outcome: "queued",
+      detail:
+        "The receiver is mid-turn and cannot take the message into it; it waits in the receiver's queue and is read when the running turn ends.",
+    };
+  }
+  if (disposition === "steered") {
+    return {
+      outcome: "queued",
+      detail:
+        "The receiver is mid-turn; the message joined its running turn and is read when its provider next accepts input.",
+    };
+  }
+  return {
+    outcome: "delivered",
+    detail: "The receiver accepted the message and started a turn on it.",
+  };
 }
 
 async function isExistingDirectory(path: string): Promise<boolean> {
@@ -395,6 +756,7 @@ interface ScheduleUpdateToolInput {
   model?: string | null;
   mode?: string | null;
   cwd?: string;
+  archiveOnFinish?: boolean;
   expiresIn?: string;
   clearExpires?: boolean;
 }
@@ -528,6 +890,7 @@ function buildScheduleUpdateInput(input: ScheduleUpdateToolInput): UpdateSchedul
     ...(providerModelPatch.model !== undefined ? { model: providerModelPatch.model } : {}),
     ...(input.mode !== undefined ? { modeId: input.mode } : {}),
     ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+    ...(input.archiveOnFinish !== undefined ? { archiveOnFinish: input.archiveOnFinish } : {}),
   };
 
   return {
@@ -636,6 +999,13 @@ function createToolCatalog(
   } = options;
   const childLogger = logger.child({ module: "agent", component: "paseo-tool-catalog" });
   const callerContext = callerAgentId ? (resolveCallerContext?.(callerAgentId) ?? null) : null;
+  const callerPolicy = createAgentCallerPolicy({
+    callerAgentId,
+    serverId: options.serverId,
+    agentManager,
+    agentStorage,
+    providerSnapshotManager,
+  });
 
   const parseToolInput = async (tool: PaseoToolDefinition, input: unknown): Promise<unknown> => {
     const inputSchema = tool.inputSchema;
@@ -663,9 +1033,64 @@ function createToolCatalog(
     if (!options.finishSubscriptions) throw new Error("Finish subscriptions are not configured");
     return options.finishSubscriptions();
   }
+  async function resolveToolAgentId(requestedId: string): Promise<string> {
+    const trimmed = requestedId.trim();
+    if (!trimmed) {
+      throw new PaseoToolInputError("Agent ID cannot be empty");
+    }
+
+    const liveAgents = agentManager.listAgents();
+    const liveExact = liveAgents.find((agent) => !agent.internal && agent.id === trimmed);
+    if (liveExact) {
+      return liveExact.id;
+    }
+
+    const storedRecords = await agentStorage.listActive({ includeArchived: true });
+    const knownIds = new Set<string>();
+    for (const agent of liveAgents) {
+      if (!agent.internal) {
+        knownIds.add(agent.id);
+      }
+    }
+    for (const record of storedRecords) {
+      if (!record.internal) {
+        knownIds.add(record.id);
+      }
+    }
+
+    if (knownIds.has(trimmed)) {
+      return trimmed;
+    }
+
+    const normalized = trimmed.toLowerCase();
+    if (FULL_AGENT_UUID_PATTERN.test(trimmed)) {
+      for (const id of knownIds) {
+        if (id.toLowerCase() === normalized) {
+          return id;
+        }
+      }
+      return trimmed;
+    }
+
+    const prefixMatches = Array.from(knownIds).filter((id) =>
+      id.toLowerCase().startsWith(normalized),
+    );
+    if (prefixMatches.length === 1 && prefixMatches[0]) {
+      return prefixMatches[0];
+    }
+    if (prefixMatches.length > 1) {
+      throw new PaseoToolInputError(
+        `Agent ID prefix "${trimmed}" is ambiguous (${formatAmbiguousAgentMatches(prefixMatches)}). Pass a longer prefix or the full agent UUID.`,
+      );
+    }
+
+    return trimmed;
+  }
+
   async function prepareRemoteNotification(
     name: string,
     destination: string | undefined,
+    resolvedAgentId: string,
     input: Record<string, unknown>,
   ): Promise<FinishRegistration | undefined> {
     if (
@@ -676,7 +1101,7 @@ function createToolCatalog(
     )
       return undefined;
     return finishSubscriptions().register(
-      { childAgentId: input.agentId as string, callerAgentId, serverId: destination },
+      { childAgentId: resolvedAgentId, callerAgentId, serverId: destination },
       true,
     );
   }
@@ -704,10 +1129,13 @@ function createToolCatalog(
   }
   const localHostOperations = new Map<string, HostOperation>();
   const tools = new Map<string, PaseoToolDefinition>();
+  const builtinNames = new Set<string>();
   const hostTools = new Map([
     ["create_agent", "createAgent"],
     ["create_workspace", "createWorkspace"],
     ["list_workspaces", "listWorkspaces"],
+    ["inspect_workspace", "inspectWorkspace"],
+    ["update_workspace", "updateWorkspace"],
     ["send_agent_prompt", "sendPrompt"],
     ["get_agent_status", "getStatus"],
     ["get_agent_activity", "getActivity"],
@@ -716,6 +1144,8 @@ function createToolCatalog(
   const hostResolver = createHostResolver({
     serverId: options.serverId ?? "self",
     callerAgentId,
+    caller: () => resolveCallerAgent(),
+    callerPolicy,
     lockedCwd: callerContext?.lockedCwd,
     hosts: () => {
       if (!options.hosts) throw new Error("Connected hosts are not configured");
@@ -726,18 +1156,41 @@ function createToolCatalog(
       createWorkspace: (args, context) =>
         localHostOperations.get("create_workspace")!(args, context),
       listWorkspaces: (args, context) => localHostOperations.get("list_workspaces")!(args, context),
+      inspectWorkspace: (args, context) =>
+        localHostOperations.get("inspect_workspace")!(args, context),
+      updateWorkspace: (args, context) =>
+        localHostOperations.get("update_workspace")!(args, context),
       sendPrompt: (args, context) => localHostOperations.get("send_agent_prompt")!(args, context),
       getStatus: (args, context) => localHostOperations.get("get_agent_status")!(args, context),
       getActivity: (args, context) => localHostOperations.get("get_agent_activity")!(args, context),
       listAgents: (args, context) => localHostOperations.get("list_agents")!(args, context),
     },
   });
+  const toolsConfig: ResolvedDaemonToolsConfig = options.toolsConfig ?? {
+    enabled: true,
+    groups: normalizeDaemonToolGroups(undefined, options.browserToolsEnabled),
+  };
   const registerTool = (
-    name: string,
+    name: BuiltInToolName,
     config: PaseoToolConfig,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Tool handlers are schema-validated at registration boundaries.
     handler: (input: any, context: PaseoToolExecutionContext) => Promise<PaseoToolResult>,
   ) => {
+    builtinNames.add(name);
+    const metadata = BUILTIN_TOOL_METADATA[name];
+    if (!isToolAllowedInScope(metadata.scope, scope)) {
+      return;
+    }
+    // Voice mode delivers `speak` on its own, whether or not agent tools are enabled.
+    if (scope === "agent" && !toolsConfig.enabled && metadata.group !== "voice") {
+      return;
+    }
+    if (isBuiltInToolGroup(metadata.group) && !toolsConfig.groups[metadata.group]) {
+      return;
+    }
+    if (options.allowedPermissions && !options.allowedPermissions.has(metadata.permission)) {
+      return;
+    }
     if (!isPaseoToolEnabled(options.paseoToolPolicy, name)) {
       return;
     }
@@ -761,10 +1214,24 @@ function createToolCatalog(
       };
       handler = async ({ serverId, ...input }, context) => {
         const destination = serverId ?? options.serverId;
-        const remoteNotification = await prepareRemoteNotification(name, destination, input);
+        let remoteNotification: FinishRegistration | undefined;
+        const operationContext =
+          name === "send_agent_prompt" && destination !== options.serverId
+            ? {
+                ...context,
+                beforeRemotePromptSend: async (resolvedAgentId: string) => {
+                  remoteNotification = await prepareRemoteNotification(
+                    name,
+                    destination,
+                    resolvedAgentId,
+                    input,
+                  );
+                },
+              }
+            : context;
         try {
           const response = await hostResolver.use(serverId, (host) =>
-            host[operation](input, context),
+            host[operation](input, operationContext),
           );
           if (response.isError) await remoteNotification?.reject();
           else remoteNotification?.accept();
@@ -801,6 +1268,9 @@ function createToolCatalog(
       name,
       title: config.title,
       description: config.description ?? name,
+      group: metadata.group,
+      scope: metadata.scope,
+      permission: metadata.permission,
       inputSchema: config.inputSchema,
       outputSchema: config.outputSchema,
       handler: handler as PaseoToolDefinition["handler"],
@@ -855,6 +1325,29 @@ function createToolCatalog(
       throw new PaseoToolInputError(`Parent agent ${callerAgentId} not found`);
     }
     return parentAgent;
+  };
+
+  const workspaceBackgroundIntent = (background: boolean | undefined) => {
+    const caller = resolveCallerAgent();
+    return {
+      background: inheritWorkspaceBackground(background, caller),
+      callerWorkspaceId: caller?.workspaceId,
+    };
+  };
+
+  const resolveCreateAgentConfig = (
+    selectedProvider: string,
+    rawSystemPrompt?: string,
+  ): Partial<AgentSessionConfig> | undefined => {
+    const inheritedConfig = resolveInheritedProviderConfig(selectedProvider);
+    const systemPrompt = rawSystemPrompt?.trim();
+    if (!inheritedConfig && !systemPrompt) {
+      return undefined;
+    }
+    return {
+      ...inheritedConfig,
+      ...(systemPrompt ? { systemPrompt } : {}),
+    };
   };
 
   const resolveInheritedProviderConfig = (
@@ -936,9 +1429,6 @@ function createToolCatalog(
       ...(callerAgent.provider === resolvedProvider && callerAgent.config.providerOptions
         ? { providerOptions: callerAgent.config.providerOptions }
         : {}),
-      ...(callerAgent.config.featureValues
-        ? { featureValues: callerAgent.config.featureValues }
-        : {}),
       ...(callerAgent.config.systemPrompt ? { systemPrompt: callerAgent.config.systemPrompt } : {}),
       ...(callerAgent.config.mcpServers ? { mcpServers: callerAgent.config.mcpServers } : {}),
     };
@@ -979,7 +1469,10 @@ function createToolCatalog(
     provider?: string;
     cwd?: string;
     isolation?: "local" | "worktree";
+    archiveOnFinish?: boolean;
   }) => {
+    const archiveOnFinish =
+      params?.archiveOnFinish === undefined ? {} : { archiveOnFinish: params.archiveOnFinish };
     const callerAgent = resolveCallerAgent();
     if (callerAgent) {
       return {
@@ -987,6 +1480,7 @@ function createToolCatalog(
         config: {
           ...buildCallerAgentScheduleConfig(callerAgent, params),
           ...(params?.isolation ? { isolation: params.isolation } : {}),
+          ...archiveOnFinish,
         },
       };
     }
@@ -1006,6 +1500,7 @@ function createToolCatalog(
         cwd: params?.cwd?.trim() ? expandUserPath(params.cwd) : process.cwd(),
         ...(resolvedProviderModel.model ? { model: resolvedProviderModel.model } : {}),
         ...(params?.isolation ? { isolation: params.isolation } : {}),
+        ...archiveOnFinish,
       },
     };
   };
@@ -1018,7 +1513,7 @@ function createToolCatalog(
     try {
       schedule = await scheduleService.inspect(id);
     } catch (error) {
-      if (error instanceof ScheduleNotFoundError) {
+      if (error instanceof ScheduleNotFoundError || error instanceof InvalidScheduleIdError) {
         throw new PaseoToolInputError(error.message);
       }
       throw error;
@@ -1035,7 +1530,7 @@ function createToolCatalog(
     try {
       return await action();
     } catch (error) {
-      if (error instanceof ScheduleStateConflictError) {
+      if (error instanceof ScheduleStateConflictError || error instanceof InvalidScheduleIdError) {
         throw new PaseoToolInputError(error.message);
       }
       throw error;
@@ -1094,6 +1589,10 @@ function createToolCatalog(
         .record(z.string(), z.unknown())
         .optional()
         .describe("Provider-specific feature values, for example { fast_mode: true } for Codex."),
+      systemPrompt: z
+        .string()
+        .optional()
+        .describe("Optional system prompt applied to the new agent."),
     })
     .strict();
   const UpdateAgentSettingsInputSchema = z
@@ -1188,6 +1687,12 @@ function createToolCatalog(
       .trim()
       .min(1, "initialPrompt is required")
       .describe("Required first task to run immediately after creation."),
+    background: z
+      .boolean()
+      .optional()
+      .describe(
+        "Hide the agent from the UI. Inherits your visibility when omitted. Omit unless the user asks for a specific value.",
+      ),
   };
   const legacyCreateAgentPlacementFields = {
     relationship: AgentRelationshipInputSchema.describe(
@@ -1261,15 +1766,15 @@ function createToolCatalog(
     .object(legacyTopLevelCreateAgentInputSchema)
     .strict();
   const commonSendAgentPromptInputSchema = {
-    activeTurnBehavior: ActiveTurnBehaviorSchema.optional().describe(
-      'How to send into a running turn: "steer" joins it, falling back to interrupt when unavailable; "interrupt" replaces it. Defaults to steer for agent callers and interrupt otherwise.',
-    ),
-    agentId: z.string(),
+    agentId: AGENT_ID_INPUT_SCHEMA,
     prompt: z.string(),
     sessionMode: z.string().optional().describe("Optional mode to set before running the prompt."),
   };
   const agentToAgentSendAgentPromptInputSchema = {
     ...commonSendAgentPromptInputSchema,
+    activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional().describe(
+      'Default "steer": the message joins the running turn, or waits until the turn ends if the provider cannot steer. "queue": the message waits until the running turn ends. "interrupt": the running turn stops and a new turn starts with the message. A steer or interrupt carries earlier agent-queued messages ahead of it (never human-queued items), in order.',
+    ),
     notifyOnFinish: z
       .boolean()
       .optional()
@@ -1280,6 +1785,9 @@ function createToolCatalog(
   };
   const topLevelSendAgentPromptInputSchema = {
     ...commonSendAgentPromptInputSchema,
+    activeTurnBehavior: ActiveTurnBehaviorSchema.optional().describe(
+      'Default "interrupt": the running turn stops and a new turn starts with the prompt. "steer": the prompt joins the running turn; a provider that cannot steer interrupts the turn instead.',
+    ),
     notifyOnFinish: z
       .boolean()
       .optional()
@@ -1352,7 +1860,7 @@ function createToolCatalog(
     return toCatalog();
   }
 
-  if (options.browserToolsEnabled && options.browserToolsBroker) {
+  if (options.browserToolsBroker) {
     registerBrowserTools({
       registerTool,
       broker: options.browserToolsBroker,
@@ -1394,7 +1902,7 @@ function createToolCatalog(
           .boolean()
           .optional()
           .describe(
-            "True hides the workspace from default lists and the sidebar while its contents remain durable and accessible; omit background to inherit your current workspace’s value (false without a caller), and override it only when the user explicitly asks.",
+            "Hide the workspace from the UI. Inherits your visibility when omitted. Omit unless the user asks for a specific value.",
           ),
         mode: z
           .enum(["branch-off", "checkout-branch", "checkout-pr"])
@@ -1407,7 +1915,14 @@ function createToolCatalog(
           .min(1)
           .optional()
           .describe("New branch name for branch-off mode."),
-        baseBranch: z.string().trim().min(1).optional().describe("Base ref for branch-off mode."),
+        baseBranch: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe(
+            "Base ref for branch-off mode. Defaults to the repository default branch. A bare branch name resolves remote-first (origin/<name>); pass refs/heads/<name> to branch from local commits.",
+          ),
         branch: z
           .string()
           .trim()
@@ -1426,6 +1941,12 @@ function createToolCatalog(
           .min(1)
           .optional()
           .describe("Forge for checkout-pr mode. Defaults to the source checkout."),
+        metadata: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            "Optional structured metadata to attach to the workspace (top-level JSON keys; null values are omitted). Common keys include issues (array of issue URLs or refs) and body/summary/notes; any JSON-serializable custom keys are allowed.",
+          ),
       },
       outputSchema: WorkspaceAutomationSummarySchema.shape,
     },
@@ -1442,7 +1963,12 @@ function createToolCatalog(
       branch,
       prNumber,
       forge,
+      metadata,
     }) => {
+      const initialMetadata =
+        metadata !== undefined
+          ? applyRecordPatch<JsonValue>({}, validateWorkspaceMetadataPatch(metadata))
+          : undefined;
       let workspace: PersistedWorkspaceRecord;
       if (isolation === "local") {
         const cwd = resolveScopedCwd(path, { required: true });
@@ -1465,8 +1991,8 @@ function createToolCatalog(
           throw new Error("Workspace provisioning is not configured");
         }
         workspace = await options.createDirectoryWorkspace(cwd, title, projectId, {
-          background,
-          callerWorkspaceId: resolveCallerAgent()?.workspaceId,
+          ...workspaceBackgroundIntent(background),
+          ...(initialMetadata !== undefined ? { metadata: initialMetadata } : {}),
         });
       } else {
         let cwd =
@@ -1498,8 +2024,8 @@ function createToolCatalog(
             ...(worktreeSlug ? { worktreeSlug } : {}),
             ...worktreeTarget,
             ...(title ? { title } : {}),
-            background,
-            callerWorkspaceId: resolveCallerAgent()?.workspaceId,
+            ...(initialMetadata !== undefined ? { metadata: initialMetadata } : {}),
+            ...workspaceBackgroundIntent(background),
           },
         );
         if (!result.ok) {
@@ -1515,26 +2041,205 @@ function createToolCatalog(
     },
   );
 
+  let cachedAgentDirectory: AgentDirectory | undefined;
+
+  function getAgentDirectory(): AgentDirectory {
+    if (!cachedAgentDirectory) {
+      if (!options.workspaceRegistry) {
+        throw new Error("Workspace registry is not configured");
+      }
+      const workspaceRegistry = options.workspaceRegistry;
+      cachedAgentDirectory = new AgentDirectory({
+        manager: agentManager,
+        storage: agentStorage,
+        workspaces: workspaceRegistry,
+        resolveProjectPlacement: async (workspaceId) => {
+          const workspace = await workspaceRegistry.get(workspaceId);
+          if (!workspace) return null;
+          const project = await options.projectRegistry?.get(workspace.projectId);
+          if (!project) return null;
+          const snapshot = options.workspaceRuntimeStore?.get(workspace.cwd);
+          return {
+            projectKey: project.projectId,
+            projectName: resolveProjectDisplayName(project),
+            workspaceName: resolveWorkspaceDisplayName(workspace),
+            checkout: checkoutFromPersistedWorkspacePlacement({
+              workspace,
+              fallbackBranch: snapshot?.git.currentBranch ?? null,
+              fallbackWorktreeRoot: snapshot?.git.repoRoot,
+            }),
+          };
+        },
+        projectLive: (agent) =>
+          projectLiveAgentSnapshot({ agentManager, agentStorage, logger: childLogger }, agent),
+        projectStored: (record) =>
+          projectStoredAgentSnapshot({ agentManager, providerSnapshotManager }, record),
+        isProviderVisible: () => true,
+        isStoredProviderAvailable: (record) =>
+          isStoredAgentProviderAvailable(
+            record,
+            new Set(providerSnapshotManager.listRegisteredProviderIds()),
+          ),
+      });
+    }
+    return cachedAgentDirectory;
+  }
+
+  function getWorkspaceDirectory(): WorkspaceDirectory {
+    if (!options.workspaceRegistry) {
+      throw new Error("Workspace registry is not configured");
+    }
+    const workspaceRegistry = options.workspaceRegistry;
+    const agentDirectory = getAgentDirectory();
+    return new WorkspaceDirectory({
+      logger: childLogger,
+      projectRegistry: options.projectRegistry ?? { list: async () => [] },
+      workspaceRegistry,
+      getArchivingAt: options.getArchivingAt ?? (() => null),
+      listAgentPayloads: (workspaceIds) =>
+        agentDirectory.list({
+          workspaceIds,
+          includeBackground: true,
+          includeAncestors: true,
+        }),
+      workspaceLastUserMessageTimes: (workspaceIds) =>
+        agentDirectory.workspaceLastUserMessageTimes(workspaceIds),
+      listProviderSubagentActivity: async () =>
+        typeof agentManager.listProviderSubagentActivity === "function"
+          ? agentManager.listProviderSubagentActivity()
+          : [],
+      listTerminalActivityContributions: async () => {
+        if (!terminalManager || typeof terminalManager.listDirectories !== "function") {
+          return [];
+        }
+        const directories = terminalManager.listDirectories();
+        const terminalsByDirectory = await Promise.all(
+          directories.map((cwd) => terminalManager.getTerminals(cwd)),
+        );
+        return terminalsByDirectory.flat().map((session) => {
+          const item: {
+            cwd: string;
+            workspaceId?: string;
+            activity: ReturnType<typeof session.getActivity>;
+          } = {
+            cwd: session.cwd,
+            activity: session.getActivity(),
+          };
+          if (session.workspaceId) {
+            item.workspaceId = session.workspaceId;
+          }
+          return item;
+        });
+      },
+      isProviderVisibleToClient: () => true,
+      resolveWorkspaceName: (workspace, nameOptions) =>
+        resolveWorkspaceDescriptorName({
+          workspace,
+          includeGitData: nameOptions.includeGitData,
+          snapshot: options.workspaceRuntimeStore?.get(workspace.cwd),
+        }),
+      resolveWorkspaceBranch: (workspace) =>
+        options.workspaceRuntimeStore?.get(workspace.cwd)?.git.currentBranch ??
+        workspace.branch ??
+        null,
+      buildWorkspaceDescriptor: async ({ workspace, projectRecord, includeGitData }) => {
+        const resolvedProjectRecord =
+          projectRecord ?? (await options.projectRegistry?.get(workspace.projectId)) ?? null;
+        return projectWorkspaceDescriptorRecord({
+          workspace,
+          resolvedProjectRecord,
+          snapshot: options.workspaceRuntimeStore?.get(workspace.cwd),
+          includeGitData,
+        });
+      },
+    });
+  }
+
   registerTool(
     "list_workspaces",
     {
       title: "List workspaces",
-      description: "List active workspaces.",
-      inputSchema: { includeBackground: z.boolean().optional().default(false) },
-      outputSchema: { workspaces: z.array(WorkspaceAutomationSummarySchema) },
+      description:
+        "List active workspaces as compact summaries. Supports search query, projectId, and cwd filtering, bounded by limit (default 20, max 100).",
+      inputSchema: {
+        query: z
+          .string()
+          .optional()
+          .describe(
+            "Search query ranked across workspace name, title, branch, project, directory path, workspaceId, labels, and metadata.",
+          ),
+        projectId: z.string().min(1).optional().describe("Filter to an exact project ID."),
+        cwd: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Filter to exact or descendant directory path (expands leading ~)."),
+        includeBackground: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Include background workspaces (defaults to false)."),
+        limit: z
+          .number()
+          .int()
+          .positive()
+          .max(100)
+          .optional()
+          .default(20)
+          .describe("Maximum number of workspaces to return (default 20, max 100)."),
+      },
+      outputSchema: {
+        workspaces: z.array(WorkspaceDiscoveryItemSchema),
+        totalCount: z.number().int().nonnegative(),
+        hasMore: z.boolean(),
+      },
     },
-    async ({ includeBackground = false }) => {
-      if (!options.workspaceRegistry) {
-        throw new Error("Workspace registry is not configured");
-      }
-      const workspaces = (await options.workspaceRegistry.list())
-        .filter(
-          (workspace) => !workspace.archivedAt && (includeBackground || !workspace.background),
-        )
-        .map(toWorkspaceAutomationSummary);
+    async ({ query, projectId, cwd, includeBackground = false, limit = 20 }) => {
+      const result = await getWorkspaceDirectory().queryWorkspaces({
+        query: query?.trim() || undefined,
+        projectId: projectId?.trim() || undefined,
+        cwd: cwd?.trim() || undefined,
+        includeBackground,
+        limit,
+      });
       return {
         content: [],
-        structuredContent: ensureValidJson({ workspaces }),
+        structuredContent: ensureValidJson({
+          workspaces: result.workspaces.map(toWorkspaceMcpListItem),
+          totalCount: result.totalCount,
+          hasMore: result.hasMore,
+        }),
+      };
+    },
+  );
+
+  registerTool(
+    "inspect_workspace",
+    {
+      title: "Inspect workspace",
+      description:
+        "Inspect a single active workspace in full detail, including metadata, branches, labels, status, and timestamps. Omit workspaceId on the local host to inspect your current workspace.",
+      inputSchema: {
+        workspaceId: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe(
+            "Workspace ID to inspect. Omit on the local host to inspect your current workspace.",
+          ),
+      },
+      outputSchema: WorkspaceInspectPayloadSchema.shape,
+    },
+    async ({ workspaceId: requestedWorkspaceId }) => {
+      const workspaceId = resolveWorkspaceIdForRename(requestedWorkspaceId);
+      const workspace = await getWorkspaceDirectory().getWorkspace(workspaceId);
+      if (!workspace) {
+        throw new PaseoToolInputError(`Workspace ${workspaceId} not found`);
+      }
+      return {
+        content: [],
+        structuredContent: ensureValidJson(toWorkspaceMcpInspectPayload(workspace)),
       };
     },
   );
@@ -1543,15 +2248,17 @@ function createToolCatalog(
     "archive_workspace",
     {
       title: "Archive workspace",
-      description: "Archive a workspace and everything it owns.",
-      inputSchema: { workspaceId: z.string().min(1) },
+      description:
+        "Archive a workspace. Keep worktrees with uncommitted changes unless force is true.",
+      inputSchema: { workspaceId: z.string().min(1), force: z.boolean().optional() },
       outputSchema: {
         workspaceId: z.string(),
         archivedAgentIds: z.array(z.string()),
         removedDirectory: z.boolean(),
+        directoryLeftBehind: z.object({ path: z.string(), reason: z.string() }).optional(),
       },
     },
-    async ({ workspaceId }) => {
+    async ({ workspaceId, force }) => {
       if (!options.listActiveWorkspaces) {
         throw new Error("Active workspace lister is required to archive workspaces");
       }
@@ -1568,6 +2275,7 @@ function createToolCatalog(
         }),
         {
           requestId: "mcp:archive_workspace",
+          force,
           scope: { kind: "workspace", workspaceId: workspace.workspaceId },
         },
       );
@@ -1577,6 +2285,9 @@ function createToolCatalog(
           workspaceId,
           archivedAgentIds: result.archivedAgentIds,
           removedDirectory: result.removedDirectory,
+          ...(result.directoryLeftBehind
+            ? { directoryLeftBehind: result.directoryLeftBehind }
+            : {}),
         }),
       };
     },
@@ -1587,7 +2298,7 @@ function createToolCatalog(
     {
       title: "Create agent",
       description:
-        "Create an agent. Agent-scoped creation defaults to your workspace and creates your subagent. Top-level creation without workspaceId creates a new local workspace. Requires provider/model (for example codex/gpt-5.4) and an initial prompt. Do not guess; call list_providers and list_models first if uncertain.",
+        "Create an agent. Agent-scoped creation defaults to your workspace and creates your subagent. Top-level creation without workspaceId creates a new local workspace. Requires provider/model (for example codex/gpt-5.4) and an initial prompt. For a different provider, set settings.modeId from inspect_provider; omission is accepted for targets with no modes and for unattended execution supported by the target. Do not guess; call list_providers and list_models first if uncertain.",
       inputSchema: createAgentInputSchema,
       outputSchema: {
         agentId: z.string(),
@@ -1603,14 +2314,19 @@ function createToolCatalog(
     async (args: unknown) => {
       const resolvedArgs = await resolveCreateAgentToolArgs(args);
       const { parsedArgs } = resolvedArgs;
-      let notifyOnFinish: boolean;
-      if (resolvedArgs.kind === "agent-scoped") {
-        notifyOnFinish = parsedArgs.notifyOnFinish;
-      } else {
-        notifyOnFinish = resolvedArgs.parsedArgs.notifyOnFinish ?? false;
-      }
+      const settings = parsedArgs.settings ?? {};
+      const notifyOnFinish =
+        resolvedArgs.kind === "agent-scoped"
+          ? parsedArgs.notifyOnFinish
+          : (resolvedArgs.parsedArgs.notifyOnFinish ?? false);
       const selectedProvider = resolveRequiredProviderModel(parsedArgs.provider).provider;
-      const inheritedConfig = resolveInheritedProviderConfig(selectedProvider);
+      const createConfig = resolveCreateAgentConfig(selectedProvider, settings.systemPrompt);
+      callerPolicy.assertMutableLabels(parsedArgs.labels);
+      const callerForTeam = resolvedArgs.detached ? null : resolveCallerAgent();
+      const labels = withDaemonOwnedTeamLabels(
+        parsedArgs.labels,
+        callerForTeam ? resolveTeamRunId(callerForTeam) : null,
+      );
       const { snapshot, initialPromptStarted } = await createAgentCommand(
         {
           agentManager,
@@ -1631,20 +2347,21 @@ function createToolCatalog(
           provider: parsedArgs.provider,
           title: parsedArgs.title,
           initialPrompt: parsedArgs.initialPrompt,
-          config: inheritedConfig,
+          config: createConfig,
           cwd: resolvedArgs.cwd,
           workspaceId: resolvedArgs.workspaceId,
-          thinking: parsedArgs.settings?.thinkingOptionId,
-          features: parsedArgs.settings?.features,
+          thinking: settings.thinkingOptionId,
+          providerOptions: settings.features,
           labels: {
-            ...parsedArgs.labels,
+            ...labels,
             ...(callerAgentId && !resolvedArgs.detached && options.serverId
               ? { "paseo.parent-server-id": options.serverId }
               : {}),
           },
-          mode: parsedArgs.settings?.modeId,
+          mode: settings.modeId,
           promptFailure: "throw",
           notifyOnFinish,
+          background: parsedArgs.background,
           detached: resolvedArgs.detached,
           callerAgentId,
           callerContext,
@@ -1719,6 +2436,7 @@ function createToolCatalog(
         // COMPAT(nestedCreateAgentPlacement): accept the old relationship/workspace shape without
         // advertising it to models. Added in v0.2.0; remove after 2027-01-17.
         const parsed = parseToolArguments(legacyAgentToAgentCreateAgentArgsSchema, args);
+        assertAgentSettableLabels(parsed.labels);
         const { cwd, workspaceId } = await resolveCreateAgentWorkspace(parsed.workspace, {
           prompt: parsed.initialPrompt,
         });
@@ -1731,6 +2449,7 @@ function createToolCatalog(
         };
       }
       const parsed = parseToolArguments(agentToAgentCreateAgentArgsSchema, args);
+      assertAgentSettableLabels(parsed.labels);
       const { cwd, workspaceId } = await resolveCanonicalCreateAgentWorkspace(parsed.workspaceId, {
         prompt: parsed.initialPrompt,
       });
@@ -1818,9 +2537,11 @@ function createToolCatalog(
       const cwd = process.cwd();
       return {
         cwd,
-        workspaceId: await options.ensureWorkspaceForCreate(cwd, firstAgentContext, {
-          callerWorkspaceId: resolveCallerAgent()?.workspaceId,
-        }),
+        workspaceId: await options.ensureWorkspaceForCreate(
+          cwd,
+          firstAgentContext,
+          workspaceBackgroundIntent(undefined),
+        ),
       };
     }
     const caller = resolveCallerAgent();
@@ -1887,7 +2608,7 @@ function createToolCatalog(
         throw new PaseoToolInputError(`Caller agent ${callerAgentId} has no current workspace`);
       }
       return {
-        cwd: workspace.cwd,
+        cwd: resolveScopedCwd(workspace.cwd),
         workspaceId: callerAgent.workspaceId,
       };
     }
@@ -1924,9 +2645,11 @@ function createToolCatalog(
       }
       return {
         cwd,
-        workspaceId: await options.ensureWorkspaceForCreate(cwd, firstAgentContext, {
-          callerWorkspaceId: resolveCallerAgent()?.workspaceId,
-        }),
+        workspaceId: await options.ensureWorkspaceForCreate(
+          cwd,
+          firstAgentContext,
+          workspaceBackgroundIntent(undefined),
+        ),
       };
     }
 
@@ -1938,33 +2661,75 @@ function createToolCatalog(
   const PROMPTED_AGENT_NOTIFICATION_GUIDANCE =
     "You will get notified when the prompted agent finishes, errors, or needs permission. Do not poll for status; continue with other work until the notification arrives.";
 
+  async function loadAgentLabels(agentId: string): Promise<Record<string, string> | null> {
+    const snapshot = agentManager.getAgent(agentId);
+    if (snapshot) return snapshot.labels;
+    const record = await agentStorage.get(agentId);
+    return record && !record.internal ? (record.labels ?? {}) : null;
+  }
+
+  /** Agent-scoped callers may prompt their own subagents and the agent that created them. */
+  async function assertCallerMayPrompt(agentId: string): Promise<void> {
+    if (!callerAgentId) return;
+    if (agentId === callerAgentId) {
+      throw new PaseoToolInputError("send_agent_prompt cannot send a prompt to yourself");
+    }
+    const targetLabels = await loadAgentLabels(agentId);
+    if (!targetLabels) {
+      throw new PaseoToolInputError(`Agent ${agentId} not found`);
+    }
+    if (getParentAgentIdFromLabels(targetLabels) === callerAgentId) return;
+    if (getParentAgentIdFromLabels(await loadAgentLabels(callerAgentId)) === agentId) return;
+    const peerMessaging = await requireTeamPeerContext("send_team_message").then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof PaseoToolInputError) return false;
+        throw error;
+      },
+    );
+    throw new PaseoToolInputError(
+      `Agent ${agentId} is neither a subagent of ${callerAgentId} nor its parent; send_agent_prompt only reaches agents you created and the agent that created you` +
+        (peerMessaging ? ". To reach a member of your team run, use send_team_message" : ""),
+    );
+  }
+
   registerTool(
     "send_agent_prompt",
     {
       title: "Send agent prompt",
       description:
-        "Send a task. Agent callers receive an immediate queued receipt; delivery follows after two quiet seconds per recipient. Completion reports include the target’s last response by default. Paseo supplies caller identity.",
+        scope === "agent"
+          ? "Send a message to another agent. The response returns at once. Its guidance says whether the message steers the running turn, waits for it to end, or interrupts it, and how to deliver a waiting message now. By default activeTurnBehavior is steer (or queue if the provider cannot steer); pass queue to wait for turn end. The recipient reads your messages in the order you sent them. A steer the recipient has not read is lost if its turn stops or is interrupted, along with the agent-queued messages it carried. Completion reports include the target’s last response by default. Agents can only prompt their own subagents and the agent that created them. Paseo supplies caller identity."
+          : "Send a prompt to an agent. A running turn is interrupted unless activeTurnBehavior is steer.",
       inputSchema: sendAgentPromptInputSchema,
       outputSchema: {
         success: z.boolean(),
         disposition: z.enum(["turn_started", "out_of_band", "steered"]).optional(),
         deliveryStatus: z.literal("queued").optional(),
         messageId: z.string().optional(),
+        activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional(),
         status: AgentStatusEnum,
         guidance: z.string().optional(),
       },
     },
     async ({
-      agentId,
+      agentId: requestedAgentId,
       prompt,
       sessionMode,
       notifyOnFinish = Boolean(callerAgentId),
-      activeTurnBehavior = callerAgentId ? "steer" : "interrupt",
+      activeTurnBehavior,
     }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       if (callerAgentId && !agentManager.getAgent(agentId) && !(await agentStorage.get(agentId))) {
         throw new PaseoToolInputError(`Agent ${agentId} not found`);
       }
+      await assertCallerMayPrompt(agentId);
+      if (sessionMode !== undefined) {
+        await callerPolicy.assertSelfWithinCeiling({ agentId, modeId: sessionMode });
+      }
       const notifying = Boolean(callerAgentId && notifyOnFinish);
+      // Named before it is queued, so the subscription can follow this message across restarts.
+      const messageId = callerAgentId ? randomUUID() : undefined;
       const notification =
         notifying && callerAgentId
           ? await (() => {
@@ -1972,7 +2737,7 @@ function createToolCatalog(
                 throw new Error("Finish subscriptions are not configured");
               return options
                 .finishSubscriptions()
-                .register({ childAgentId: agentId, callerAgentId }, true);
+                .register({ childAgentId: agentId, callerAgentId, messageId }, true);
             })()
           : undefined;
       function confirmDispatch(_disposition: PromptDispatchDisposition): void {
@@ -1988,27 +2753,7 @@ function createToolCatalog(
             ),
           );
       }
-
-      if (callerAgentId) {
-        const receipt = (() => {
-          try {
-            return agentMessages().enqueue({
-              recipientId: agentId,
-              prompt,
-              source: {
-                kind: "agent-message",
-                agentId: callerAgentId,
-                title: resolveCallerAgent()?.config.title ?? undefined,
-              },
-              sessionMode,
-              activeTurnBehavior,
-              onDispatch: confirmDispatch,
-            });
-          } catch (error) {
-            rejectNotification();
-            throw error;
-          }
-        })();
+      function formatQueuedResponse(receipt: AgentMessageReceipt) {
         void receipt.dispatched.catch(() => {
           rejectNotification();
         });
@@ -2018,20 +2763,44 @@ function createToolCatalog(
             success: true,
             deliveryStatus: receipt.status,
             messageId: receipt.messageId,
+            activeTurnBehavior: receipt.activeTurnBehavior,
             status: agentManager.getAgent(agentId)?.lifecycle ?? "idle",
             guidance: notifying
-              ? `Queued for delivery after two quiet seconds. ${PROMPTED_AGENT_NOTIFICATION_GUIDANCE}`
-              : "Queued for delivery after two quiet seconds; provider dispatch has not occurred.",
+              ? `${receipt.guidance} ${PROMPTED_AGENT_NOTIFICATION_GUIDANCE}`
+              : receipt.guidance,
           },
         };
       }
 
-      const { disposition } = await sendPromptToAgent({
+      if (callerAgentId) {
+        const receipt = await agentMessages()
+          .enqueue({
+            recipientId: agentId,
+            messageId,
+            text: prompt,
+            source: {
+              kind: "agent-message",
+              agentId: callerAgentId,
+              title: resolveCallerAgent()?.config.title ?? undefined,
+            },
+            sessionMode,
+            activeTurnBehavior: activeTurnBehavior ?? "steer",
+            onDispatch: confirmDispatch,
+          })
+          .catch((error) => {
+            rejectNotification();
+            throw error;
+          });
+        return formatQueuedResponse(receipt);
+      }
+
+      const dispatch = await sendPromptToAgent({
+        agentMessages: agentMessages(),
         agentManager,
         agentStorage,
         agentId,
         prompt,
-        source: callerAgentId ? { kind: "agent-message", agentId: callerAgentId } : undefined,
+        source: undefined,
         sessionMode,
         activeTurnBehavior,
         onDispatch: confirmDispatch,
@@ -2045,11 +2814,17 @@ function createToolCatalog(
       });
 
       // Return once the provider has accepted the turn, so the status reports it running.
-      if (disposition === "turn_started") {
-        await waitForAgentRunStartWithTimeout(agentManager, agentId).catch((error) => {
-          rejectNotification();
-          throw error;
-        });
+      if (dispatch.disposition === "queued") {
+        return formatQueuedResponse(dispatch.receipt);
+      }
+      const { disposition } = dispatch;
+      if (dispatch.disposition === "turn_started") {
+        await waitForAgentRunStartWithTimeout(agentManager, agentId, dispatch.started).catch(
+          (error) => {
+            rejectNotification();
+            throw error;
+          },
+        );
       }
       const currentSnapshot = agentManager.getAgent(agentId);
 
@@ -2071,6 +2846,15 @@ function createToolCatalog(
     },
   );
 
+  // Match the WebSocket snapshot: idle agents can still own background work.
+  function projectLiveAgent(agent: ManagedAgent) {
+    return projectLiveAgentSnapshot({ agentManager, agentStorage, logger: childLogger }, agent);
+  }
+
+  function projectStoredAgent(record: StoredAgentRecord) {
+    return projectStoredAgentSnapshot({ agentManager, providerSnapshotManager }, record);
+  }
+
   registerTool(
     "get_agent_status",
     {
@@ -2078,21 +2862,18 @@ function createToolCatalog(
       description:
         "Return the latest snapshot for an agent, including lifecycle state, capabilities, and pending permissions.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
       },
       outputSchema: {
         status: AgentStatusEnum,
         snapshot: AgentSnapshotPayloadSchema,
       },
     },
-    async ({ agentId }) => {
+    async ({ agentId: requestedAgentId }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       const snapshot = agentManager.getAgent(agentId);
       if (snapshot) {
-        const structuredSnapshot = await serializeSnapshotWithMetadata(
-          agentStorage,
-          snapshot,
-          childLogger,
-        );
+        const structuredSnapshot = await projectLiveAgent(snapshot);
         return {
           content: [],
           structuredContent: ensureValidJson({
@@ -2107,10 +2888,7 @@ function createToolCatalog(
         throw new PaseoToolInputError(`Agent ${agentId} not found`);
       }
 
-      const structuredSnapshot = buildStoredAgentPayload(
-        record,
-        new Set(providerSnapshotManager.listRegisteredProviderIds()),
-      );
+      const structuredSnapshot = projectStoredAgent(record);
       return {
         content: [],
         structuredContent: ensureValidJson({
@@ -2125,62 +2903,82 @@ function createToolCatalog(
     "list_agents",
     {
       title: "List agents",
-      description: "List recent agents as compact metadata.",
+      description:
+        "List recent agents as compact summaries across the host. Supports search query, workspaceId, cwd, statuses, and labels filtering, bounded by limit (default 20, max 100).",
       inputSchema: {
-        includeBackground: z.boolean().optional().default(false),
-        includeArchived: z.boolean().optional().default(false),
-        cwd: z.string().optional(),
-        sinceHours: z
+        query: z
+          .string()
+          .optional()
+          .describe(
+            "Search query ranked across title, ID, directory path, workspace name, branch, project name, and provider/model.",
+          ),
+        workspaceId: z.string().min(1).optional().describe("Filter to an exact workspace ID."),
+        cwd: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Filter to exact or descendant directory path (expands leading ~)."),
+        statuses: z.array(AgentStatusEnum).optional().describe("Filter by agent lifecycle status."),
+        labels: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe("Filter by exact label key=value pairs."),
+        includeArchived: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Include archived agents (defaults to false)."),
+        includeBackground: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe(
+            "Include background agents and agents in background workspaces (defaults to false).",
+          ),
+        limit: z
           .number()
           .int()
           .positive()
-          .max(24 * 30)
+          .max(100)
           .optional()
-          .default(48),
-        statuses: z.array(AgentStatusEnum).optional(),
-        limit: z.number().int().positive().max(200).optional().default(50),
+          .default(20)
+          .describe("Maximum number of agents to return (default 20, max 100)."),
       },
       outputSchema: {
-        agents: z.array(AgentListItemPayloadSchema),
+        agents: z.array(AgentDiscoveryItemSchema),
+        totalCount: z.number().int().nonnegative(),
+        hasMore: z.boolean(),
       },
     },
     async ({
-      includeBackground = false,
-      includeArchived = false,
+      query,
+      workspaceId,
       cwd,
-      sinceHours = 48,
       statuses,
-      limit = 50,
+      labels,
+      includeArchived = false,
+      includeBackground = false,
+      limit = 20,
     }) => {
-      const callerCwd = callerAgentId ? resolveCallerAgent()?.cwd : undefined;
-      const requestedCwd = cwd?.trim() ? expandUserPath(cwd) : callerCwd;
-      if (!options.workspaceRegistry) throw new Error("Workspace registry is not configured");
-      const directory = new AgentDirectory({
-        manager: agentManager,
-        storage: agentStorage,
-        workspaces: options.workspaceRegistry,
-        projectLive: (snapshot) =>
-          serializeSnapshotWithMetadata(agentStorage, snapshot, childLogger),
-        projectStored: (record) =>
-          buildStoredAgentPayload(
-            record,
-            new Set(providerSnapshotManager.listRegisteredProviderIds()),
-          ),
-        isProviderVisible: () => true,
-        isStoredProviderAvailable: (record) =>
-          isStoredAgentProviderAvailable(
-            record,
-            new Set(providerSnapshotManager.listRegisteredProviderIds()),
-          ),
+      const result = await getAgentDirectory().queryAgents({
+        query: query?.trim() || undefined,
+        order: "attention",
+        workspaceId: workspaceId?.trim() || undefined,
+        cwd: cwd?.trim() || undefined,
+        statuses,
+        labels,
+        includeArchived,
+        includeBackground,
+        limit,
       });
-      const agents = selectAgentListItems(
-        await directory.list({ includeBackground, includeArchived }),
-        { cwd: requestedCwd, statuses, sinceHours, limit },
-      );
 
       return {
         content: [],
-        structuredContent: ensureValidJson({ agents }),
+        structuredContent: ensureValidJson({
+          agents: result.entries.map((entry) => toAgentMcpListItem(entry.agent)),
+          totalCount: result.totalCount,
+          hasMore: result.hasMore,
+        }),
       };
     },
   );
@@ -2191,13 +2989,14 @@ function createToolCatalog(
       title: "Cancel agent run",
       description: "Abort the agent's current run but keep the agent alive for future tasks.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
       },
       outputSchema: {
         success: z.boolean(),
       },
     },
-    async ({ agentId }) => {
+    async ({ agentId: requestedAgentId }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       const { cancelled } = await cancelAgentRunCommand(
         { agentManager, logger: childLogger },
         agentId,
@@ -2216,13 +3015,14 @@ function createToolCatalog(
       description:
         "Archive an agent (soft-delete). The agent is interrupted if running and removed from the active list.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
       },
       outputSchema: {
         success: z.boolean(),
       },
     },
-    async ({ agentId }) => {
+    async ({ agentId: requestedAgentId }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       await archiveAgentCommand(
         {
           agentManager,
@@ -2244,13 +3044,14 @@ function createToolCatalog(
       title: "Kill agent",
       description: "Terminate an agent session permanently.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
       },
       outputSchema: {
         success: z.boolean(),
       },
     },
-    async ({ agentId }) => {
+    async ({ agentId: requestedAgentId }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
       await closeAgentCommand({ agentManager }, agentId);
       return {
         content: [],
@@ -2265,7 +3066,7 @@ function createToolCatalog(
       title: "Update agent",
       description: "Update an agent name, labels, and/or runtime settings.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
         name: z.string().optional(),
         labels: z.record(z.string(), z.string()).optional().describe("Labels to set on the agent"),
         settings: UpdateAgentSettingsInputSchema.optional().describe(
@@ -2276,7 +3077,23 @@ function createToolCatalog(
         success: z.boolean(),
       },
     },
-    async ({ agentId, name, labels, settings }) => {
+    async ({ agentId: requestedAgentId, name, labels, settings }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
+      if (callerAgentId) assertAgentSettableLabels(labels);
+      callerPolicy.assertMutableLabels(labels);
+      const daemonOwned = Object.keys(labels ?? {}).filter((key) =>
+        DAEMON_OWNED_TEAM_LABELS.includes(key),
+      );
+      if (daemonOwned.length > 0) {
+        throw new PaseoToolInputError(
+          `Labels ${daemonOwned.join(", ")} are set by the daemon and cannot be changed`,
+        );
+      }
+      await callerPolicy.assertSelfWithinCeiling({
+        agentId,
+        modeId: settings?.modeId,
+        featurePatch: settings?.features,
+      });
       if (settings?.modeId !== undefined) {
         await agentManager.setAgentMode(agentId, settings.modeId);
       }
@@ -2287,9 +3104,7 @@ function createToolCatalog(
         await agentManager.setAgentThinkingOption(agentId, settings.thinkingOptionId);
       }
       if (settings?.features) {
-        for (const [featureId, value] of Object.entries(settings.features)) {
-          await agentManager.setAgentFeature(agentId, featureId, value);
-        }
+        await agentManager.setAgentOptions(agentId, settings.features);
       }
 
       await updateAgentCommand({ agentManager }, { agentId, name, labels });
@@ -2362,11 +3177,81 @@ function createToolCatalog(
   );
 
   registerTool(
+    "update_workspace",
+    {
+      title: "Update workspace",
+      description:
+        "Update a workspace's title and/or structured metadata. Omit workspaceId to update your current workspace. Metadata is a top-level patch where keys replace their values and null removes a key. Common keys include issues (array of issue URLs or refs) and body/summary/notes; any JSON-serializable custom keys are allowed.",
+      inputSchema: {
+        workspaceId: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Workspace id to update. Omit to update your current workspace."),
+        title: z
+          .string()
+          .trim()
+          .min(1, "title cannot be empty")
+          .nullable()
+          .optional()
+          .describe(
+            "New user-visible workspace title. Pass null to clear and revert to the derived name.",
+          ),
+        metadata: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            "Structured metadata patch (top-level keys replace; null removes a key). Common keys include issues (array of issue URLs or refs) and body/summary/notes; any JSON-serializable custom keys are allowed.",
+          ),
+      },
+      outputSchema: WorkspaceAutomationSummarySchema.shape,
+    },
+    async ({ workspaceId: requestedWorkspaceId, title, metadata }) => {
+      if (title === undefined && metadata === undefined) {
+        throw new PaseoToolInputError("Specify at least one field to update: title or metadata");
+      }
+      if (!options.workspaceRegistry) {
+        throw new Error("Workspace registry is required to update workspaces");
+      }
+      if (!options.emitWorkspaceUpdatesForWorkspaceIds) {
+        throw new Error("Workspace update emitter is required to update workspaces");
+      }
+
+      const validatedPatch =
+        metadata !== undefined ? validateWorkspaceMetadataPatch(metadata) : undefined;
+      const workspaceId = resolveWorkspaceIdForRename(requestedWorkspaceId);
+      const updated = await options.workspaceRegistry.update(workspaceId, (existing) => {
+        if (existing.archivedAt) {
+          throw new PaseoToolInputError(`Workspace ${workspaceId} is archived`);
+        }
+        return {
+          ...existing,
+          ...(title !== undefined ? { title } : {}),
+          ...(validatedPatch !== undefined
+            ? { metadata: applyRecordPatch<JsonValue>(existing.metadata, validatedPatch) }
+            : {}),
+          updatedAt: new Date().toISOString(),
+        };
+      });
+      if (!updated) {
+        throw new PaseoToolInputError(`Workspace ${workspaceId} not found`);
+      }
+      await options.emitWorkspaceUpdatesForWorkspaceIds([workspaceId]);
+
+      return {
+        content: [],
+        structuredContent: ensureValidJson(toWorkspaceAutomationSummary(updated)),
+      };
+    },
+  );
+
+  registerTool(
     "list_workspace_scripts",
     {
       title: "List workspace scripts",
       description:
-        "List configured workspace scripts and their lifecycle, service port, proxy URL, health, and terminal ID.",
+        "List configured workspace scripts and their lifecycle, service port, active tunnel, health, and terminal ID.",
       inputSchema: {
         workspaceId: z.string().describe("Workspace ID whose configured scripts to list."),
       },
@@ -2509,6 +3394,7 @@ function createToolCatalog(
       const workspaceId = await resolveTerminalWorkspaceId(resolvedCwd);
 
       const terminal = await terminalManager.createTerminal({
+        origin: { source: "agent" },
         cwd: resolvedCwd,
         workspaceId,
         ...(name?.trim() ? { name: name.trim() } : {}),
@@ -2662,13 +3548,30 @@ function createToolCatalog(
           ),
           cwd: z.string().optional(),
           isolation: z.enum(["local", "worktree"]).optional(),
+          archiveOnFinish: z
+            .boolean()
+            .optional()
+            .describe(
+              "Archive each run's workspace and agent when the run ends. Defaults to true; pass false to keep them active.",
+            ),
           maxRuns: z.number().int().positive().optional(),
           expiresIn: scheduleDurationInputSchema.optional(),
         })
         .superRefine(addScheduleCadenceIssue),
       outputSchema: ScheduleSummarySchema.shape,
     },
-    async ({ prompt, cron, timezone, name, provider, cwd, isolation, maxRuns, expiresIn }) => {
+    async ({
+      prompt,
+      cron,
+      timezone,
+      name,
+      provider,
+      cwd,
+      isolation,
+      archiveOnFinish,
+      maxRuns,
+      expiresIn,
+    }) => {
       if (!scheduleService) {
         throw new Error("Schedule service is not configured");
       }
@@ -2680,7 +3583,7 @@ function createToolCatalog(
           cron,
           ...(timezone !== undefined ? { timezone } : {}),
         }),
-        target: resolveNewAgentScheduleTarget({ provider, cwd, isolation }),
+        target: resolveNewAgentScheduleTarget({ provider, cwd, isolation, archiveOnFinish }),
         ...(name?.trim() ? { name: name.trim() } : {}),
         ...(maxRuns === undefined ? {} : { maxRuns }),
         ...(expiresAt === undefined ? {} : { expiresAt }),
@@ -2689,6 +3592,141 @@ function createToolCatalog(
       return {
         content: [],
         structuredContent: ensureValidJson(toScheduleSummary(schedule)),
+      };
+    },
+  );
+
+  if (options.changeRequestWatches) {
+    const watches = options.changeRequestWatches;
+    const inputSchema = {
+      url: z
+        .string()
+        .trim()
+        .min(1)
+        .describe("URL of a pull request or merge request on a supported forge."),
+    };
+    registerTool(
+      "subscribe_change_request",
+      {
+        title: "Watch change request",
+        description:
+          "Watch a pull request or merge request for check failures, passing checks, new comments, reviews, approvals, and closure. Returns the current state and sends future updates after your current turn.",
+        inputSchema,
+        outputSchema: {
+          url: z.string(),
+          ...changeRequestStatusSchema.shape,
+          subscribed: z.boolean(),
+          stale: z
+            .boolean()
+            .describe("The last stored status is shown because a fresh read is pending or failed."),
+        },
+      },
+      async ({ url }) => {
+        if (!callerAgentId) {
+          throw new PaseoToolInputError(
+            "subscribe_change_request requires an agent-scoped session",
+          );
+        }
+        resolveCallerAgent();
+        return {
+          content: [],
+          structuredContent: ensureValidJson(await watches.subscribe(callerAgentId, url)),
+        };
+      },
+    );
+    registerTool(
+      "unsubscribe_change_request",
+      {
+        title: "Stop watching change request",
+        description: "Stop your watch and discard its unsent updates.",
+        inputSchema,
+        outputSchema: { url: z.string(), removed: z.boolean() },
+      },
+      async ({ url }) => {
+        if (!callerAgentId) {
+          throw new PaseoToolInputError(
+            "unsubscribe_change_request requires an agent-scoped session",
+          );
+        }
+        resolveCallerAgent();
+        return {
+          content: [],
+          structuredContent: ensureValidJson(await watches.unsubscribe(callerAgentId, url)),
+        };
+      },
+    );
+  }
+
+  registerTool(
+    "goal_revise_plan",
+    {
+      title: "Revise goal plan",
+      description:
+        "As a goal's Lead, change its running plan: replace or remove tasks that are pending, failed or cancelled, or add tasks with new ids. Give ops, or the desired plan as tasks with remove naming each pending, failed or cancelled task you leave out. Running and succeeded tasks cannot change, and a task id used before cannot be reused. The change waits for a person's approval unless the goal approves plans on its own.",
+      inputSchema: {
+        ops: z
+          .array(PlanRevisionOpSchema)
+          .optional()
+          .describe(
+            'Changes: {"op":"add","task":{...}}, {"op":"replace","task":{...}} (same id) or {"op":"remove","taskId":"t7"}.',
+          ),
+        tasks: z
+          .array(TaskSpecSchema)
+          .optional()
+          .describe("The desired plan instead of ops. Unchanged succeeded tasks may be left out."),
+        remove: z
+          .array(z.string().trim().min(1))
+          .optional()
+          .describe("With tasks: ids of pending, failed or cancelled tasks to drop."),
+        reason: z.string().trim().min(1, "reason is required").max(2000),
+      },
+      outputSchema: {
+        goalId: z.string(),
+        revisionId: z.string(),
+        status: z.string(),
+        decisionReason: z.string().optional(),
+        tasks: z.array(z.object({ id: z.string(), title: z.string(), status: z.string() })),
+      },
+    },
+    async ({ ops, tasks, remove, reason }) => {
+      if (!options.goalService) {
+        throw new Error("Goal service is not configured");
+      }
+      if (!callerAgentId) {
+        throw new PaseoToolInputError("goal_revise_plan requires an agent-scoped session");
+      }
+      // Agents cannot set paseo.* labels, so this names the goal the daemon started the caller for.
+      const goalId = (await loadAgentLabels(callerAgentId))?.["paseo.goal-id"];
+      if (!goalId) {
+        throw new PaseoToolInputError("goal_revise_plan is only for the Lead of a goal");
+      }
+      // The service refuses a caller that is not this goal's Lead. While the Manager waits on
+      // the Lead's decision about a failed task, the reducer refuses a revision from here and
+      // the Lead answers the decision prompt instead.
+      // An id per call, so the reply names this call's revision even when another lands too.
+      const eventId = randomUUID();
+      const goal = await options.goalService
+        .revisePlan(goalId, { ops, tasks, remove, reason, agentId: callerAgentId }, eventId)
+        .catch((error: unknown) => {
+          if (
+            error instanceof PlanRevisionError ||
+            error instanceof GoalTransitionError ||
+            error instanceof GoalNotFoundError
+          ) {
+            throw new PaseoToolInputError(error.message);
+          }
+          throw error;
+        });
+      const revision = goal.planRevisions?.find((r) => r.id === `rev-${eventId}`);
+      return {
+        content: [],
+        structuredContent: ensureValidJson({
+          goalId,
+          revisionId: revision?.id ?? "",
+          status: revision?.status ?? "unknown",
+          ...(revision?.decisionReason ? { decisionReason: revision.decisionReason } : {}),
+          tasks: goal.tasks.map((t) => ({ id: t.id, title: t.title, status: t.status })),
+        }),
       };
     },
   );
@@ -2939,6 +3977,10 @@ function createToolCatalog(
             .optional()
             .describe("New mode for new-agent target (null to clear)."),
           cwd: z.string().trim().min(1).optional().describe("New cwd for new-agent target."),
+          archiveOnFinish: z
+            .boolean()
+            .optional()
+            .describe("Archive the workspace and agent of later runs when each run ends."),
           expiresIn: scheduleDurationInputSchema
             .optional()
             .describe("New relative expiry duration (for example: 1h, 2d)."),
@@ -3066,19 +4108,47 @@ function createToolCatalog(
       description:
         "List agent profiles: named provider/model/mode bundles a human configured for specific " +
         "kinds of work. Read each profile's `notes` to pick the one that fits the task you're " +
-        "delegating, then copy its `provider`, `model`, `modeId`, `thinkingOptionId`, and " +
-        "`featureValues` into create_agent (there is no `profile` parameter). Returns an empty " +
-        "list if none are configured.",
+        "delegating, then copy its `provider`, `model`, `modeId`, `thinkingOptionId`, " +
+        "`systemPrompt` (as `settings.systemPrompt`), and `options` (as `settings.features`) " +
+        "into create_agent (there is no `profile` parameter). " +
+        "Returns an empty list if none are configured. When host usage reporting is enabled, " +
+        "usage is keyed by report ID and matching profiles reference it in usageReportIds. " +
+        "Factor usage, exhaustion, reset times and staleness into profile choice alongside notes.",
       inputSchema: {},
       outputSchema: {
-        profiles: z.array(AgentProfileSchema),
+        usage: z.record(z.string(), CompactUsageReportSchema).optional(),
+        profiles: z.array(
+          AgentProfileSchema.extend({ usageReportIds: z.array(z.string()).optional() }),
+        ),
       },
     },
     async () => {
       const profiles = daemonConfigStore?.get().agentProfiles ?? [];
+      let output: {
+        usage?: Record<string, z.infer<typeof CompactUsageReportSchema>>;
+        profiles: typeof profiles;
+      } = { profiles };
+      if (options.resolveTargetUsageReports && profiles.length) {
+        try {
+          const reports = await options.resolveTargetUsageReports(
+            profiles.map(({ provider, model }) => ({ provider, model })),
+          );
+          const usage: Record<string, z.infer<typeof CompactUsageReportSchema>> = {};
+          const matched = profiles.map((profile, index) => {
+            const entries = reports[index] ?? [];
+            for (const entry of entries) usage[entry.id] = projectCompactUsageReport(entry);
+            return entries.length
+              ? Object.assign({}, profile, { usageReportIds: entries.map((entry) => entry.id) })
+              : profile;
+          });
+          if (Object.keys(usage).length) output = { usage, profiles: matched };
+        } catch (error) {
+          childLogger.warn({ err: error }, "Failed to resolve profile usage");
+        }
+      }
       return {
         content: [],
-        structuredContent: ensureValidJson({ profiles }),
+        structuredContent: ensureValidJson(JSON.parse(JSON.stringify(output))),
       };
     },
   );
@@ -3121,13 +4191,13 @@ function createToolCatalog(
         throw new PaseoToolInputError(entry.error ?? `Provider '${providerId}' is unavailable`);
       }
       const selectedModel = settings?.model ?? resolvedProviderModel.model;
-      const features = await agentManager.listDraftFeatures({
+      const { controls, options: effectiveOptions } = await agentManager.listDraftControls({
         provider: providerId,
         cwd: resolvedCwd,
         ...(settings?.modeId ? { modeId: settings.modeId } : {}),
         ...(selectedModel ? { model: selectedModel } : {}),
         ...(settings?.thinkingOptionId ? { thinkingOptionId: settings.thinkingOptionId } : {}),
-        ...(settings?.features ? { featureValues: settings.features } : {}),
+        ...(settings?.features ? { providerOptions: settings.features } : {}),
       });
       return {
         content: [],
@@ -3139,7 +4209,7 @@ function createToolCatalog(
           status: summary.status,
           modes: summary.modes,
           selectedModel: selectedModel ?? null,
-          features,
+          features: featuresFromControls({ controls, options: effectiveOptions }),
         }),
       };
     },
@@ -3151,7 +4221,7 @@ function createToolCatalog(
       title: "Get agent activity",
       description: "Return recent agent timeline entries as a curated summary.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
         limit: z
           .number()
           .optional()
@@ -3164,23 +4234,296 @@ function createToolCatalog(
         content: z.string(),
       },
     },
-    async ({ agentId, limit }) => {
-      await ensureAgentLoaded(agentId, {
+    async ({ agentId: requestedAgentId, limit }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
+      const source = await loadAgentHistory(agentId, {
         agentManager,
         agentStorage,
         logger: childLogger,
+      }).catch((error) => {
+        if (error instanceof AgentNotFoundError) {
+          throw new PaseoToolInputError(error.message);
+        }
+        throw error;
       });
-      const timeline = agentManager.getTimeline(agentId);
-      const snapshot = agentManager.getAgent(agentId);
+      const timeline = await agentManager.getTimeline(agentId);
+      const currentModeId =
+        source.kind === "live"
+          ? (agentManager.getAgent(agentId) ?? source.agent).currentModeId
+          : (source.record.lastModeId ?? null);
 
       return {
         content: [],
         structuredContent: ensureValidJson({
           agentId,
           ...summarizeAgentActivity(timeline, limit),
-          currentModeId: snapshot?.currentModeId ?? null,
+          currentModeId: currentModeId ?? null,
         }),
       };
+    },
+  );
+
+  registerTool(
+    "wait_for_agent",
+    {
+      title: "Wait for agent",
+      description: `Block until one of your own subagents (created by you with create_agent) ends its current turn, then return its final message. Returns immediately with status "permission_requested" when the agent needs permission, and immediately with the current state when the agent is not running a turn. timeoutSeconds defaults to ${WAIT_FOR_AGENT_DEFAULT_TIMEOUT_SECONDS} (min ${WAIT_FOR_AGENT_MIN_TIMEOUT_SECONDS}, max ${WAIT_FOR_AGENT_MAX_TIMEOUT_SECONDS}); on "timeout" the agent keeps running and you may wait again.`,
+      inputSchema: {
+        agentId: z.string(),
+        timeoutSeconds: z
+          .number()
+          .int()
+          .min(WAIT_FOR_AGENT_MIN_TIMEOUT_SECONDS)
+          .max(WAIT_FOR_AGENT_MAX_TIMEOUT_SECONDS)
+          .optional()
+          .describe(
+            `Seconds to wait before returning "timeout". Default ${WAIT_FOR_AGENT_DEFAULT_TIMEOUT_SECONDS}, max ${WAIT_FOR_AGENT_MAX_TIMEOUT_SECONDS}.`,
+          ),
+      },
+      outputSchema: {
+        status: z.enum(["finished", "error", "permission_requested", "timeout", "closed"]),
+        agentId: z.string(),
+        agentStatus: z.string(),
+        lastMessage: z.string().nullable(),
+        lastMessageTruncated: z.boolean(),
+        permission: z
+          .object({
+            agentId: z.string(),
+            requestId: z.string(),
+            request: AgentPermissionRequestPayloadSchema,
+          })
+          .optional(),
+        guidance: z.string(),
+      },
+    },
+    async ({ agentId, timeoutSeconds = WAIT_FOR_AGENT_DEFAULT_TIMEOUT_SECONDS }, context) => {
+      if (!callerAgentId) {
+        throw new PaseoToolInputError(
+          "wait_for_agent is only available to agents; it waits on the caller's own subagents",
+        );
+      }
+      const snapshot = agentManager.getAgent(agentId);
+      const record = snapshot ? null : await agentStorage.get(agentId);
+      if (!snapshot && (!record || record.internal)) {
+        throw new PaseoToolInputError(`Agent ${agentId} not found`);
+      }
+      const labels = snapshot?.labels ?? record?.labels;
+      if (getParentAgentIdFromLabels(labels) !== callerAgentId) {
+        throw new PaseoToolInputError(
+          `Agent ${agentId} is not a subagent of ${callerAgentId}; wait_for_agent only waits on agents you created`,
+        );
+      }
+      if (!snapshot || snapshot.lifecycle === "closed") {
+        return buildWaitForAgentResult({
+          outcome: "closed",
+          agentId,
+          agentStatus: "closed",
+          lastMessage: await agentManager.getLastAssistantMessage(agentId),
+        });
+      }
+
+      return await waitForSubagentTurn({
+        agentManager,
+        agentId,
+        hold: options.finishSubscriptions?.().hold({ callerAgentId, childAgentId: agentId }) ?? {
+          settle() {},
+        },
+        timeoutSeconds,
+        signal: context.signal,
+        // A turn that is running or queued ends in an outcome this wait delivers.
+        observesTurn:
+          snapshot.lifecycle === "running" ||
+          snapshot.lifecycle === "initializing" ||
+          agentManager.hasInFlightRun(agentId),
+      });
+    },
+  );
+
+  const teamMessageLimiter = options.teamMessageLimiter ?? defaultTeamMessageLimiter;
+
+  async function loadTeamAgentView(agentId: string): Promise<TeamAgentView | null> {
+    return toTeamAgentView(agentManager.getAgent(agentId), await agentStorage.get(agentId));
+  }
+
+  async function requireTeamPeerContext(
+    toolName: string,
+  ): Promise<{ caller: TeamAgentView; runId: string; teamName: string }> {
+    if (!callerAgentId) {
+      throw new PaseoToolInputError(`${toolName} is only available to agents in a team run`);
+    }
+    const caller = await loadTeamAgentView(callerAgentId);
+    if (!caller) {
+      throw new PaseoToolInputError(`Caller agent ${callerAgentId} not found`);
+    }
+    const runId = resolveTeamRunId(caller);
+    if (!runId) {
+      throw new PaseoToolInputError(
+        `${toolName} is only available to members of a team run; you are not in one`,
+      );
+    }
+    const lead = runId === caller.id ? caller : await loadTeamAgentView(runId);
+    const teamName = lead?.labels[AGENT_TEAM_LABEL]?.trim();
+    if (!teamName) {
+      throw new PaseoToolInputError(`Team run ${runId} has no team chat`);
+    }
+    if (options.getAgentTeams?.()?.[teamName]?.peerMessaging !== true) {
+      throw new PaseoToolInputError(
+        `Team "${teamName}" does not enable peer messaging; set daemon.teams.${teamName}.peerMessaging to true`,
+      );
+    }
+    return { caller, runId, teamName };
+  }
+
+  async function listTeamRunMembers(runId: string): Promise<TeamAgentView[]> {
+    const records = new Map((await agentStorage.listAll()).map((record) => [record.id, record]));
+    const views = new Map<string, TeamAgentView>();
+    for (const live of agentManager.listAgents()) {
+      const view = toTeamAgentView(live, records.get(live.id) ?? null);
+      if (view) views.set(view.id, view);
+    }
+    for (const record of records.values()) {
+      if (views.has(record.id)) continue;
+      const view = toTeamAgentView(null, record);
+      if (view) views.set(view.id, view);
+    }
+    return [...views.values()]
+      .filter((view) => !view.internal && !view.archived && resolveTeamRunId(view) === runId)
+      .sort((a, b) => Number(b.id === runId) - Number(a.id === runId));
+  }
+
+  registerTool(
+    "list_team_members",
+    {
+      title: "List team members",
+      description:
+        "List the members of your team run: the team chat and every helper it (or its helpers) created. Only available when your team enables peer messaging.",
+      inputSchema: {},
+      outputSchema: {
+        teamRunId: z.string(),
+        team: z.string(),
+        members: z.array(
+          z.object({
+            agentId: z.string(),
+            title: z.string().nullable(),
+            role: z.string().optional(),
+            provider: z.string(),
+            status: z.string(),
+            isParent: z.boolean(),
+            isSelf: z.boolean(),
+          }),
+        ),
+      },
+    },
+    async () => {
+      const { caller, runId, teamName } = await requireTeamPeerContext("list_team_members");
+      const parentId = getParentAgentIdFromLabels(caller.labels);
+      const members: Array<Record<string, string | boolean | null>> = [];
+      for (const member of await listTeamRunMembers(runId)) {
+        const entry: Record<string, string | boolean | null> = {
+          agentId: member.id,
+          title: member.title,
+          provider: member.provider,
+          status: member.status,
+          isParent: member.id === parentId,
+          isSelf: member.id === caller.id,
+        };
+        const role = member.labels[AGENT_TEAM_ROLE_LABEL]?.trim();
+        if (role) entry.role = role;
+        members.push(entry);
+      }
+      return {
+        content: [],
+        structuredContent: ensureValidJson({ teamRunId: runId, team: teamName, members }),
+      };
+    },
+  );
+
+  registerTool(
+    "send_team_message",
+    {
+      title: "Send team message",
+      description: `Send a message to another member of your team run (a teammate or the team chat). The receiver sees who sent it. Returns outcome "delivered" (it started a turn), "queued" (it joined the receiver's running turn) or "failed" with the reason. Limits: ${TEAM_MESSAGE_MAX_LENGTH} characters, 20 messages per sender per minute, 200 per team run. Only available when your team enables peer messaging.`,
+      inputSchema: {
+        agentId: z.string().min(1).describe("A member id from list_team_members."),
+        message: z
+          .string()
+          .trim()
+          .min(1, "message is required")
+          .max(
+            TEAM_MESSAGE_MAX_LENGTH,
+            `message must be ${TEAM_MESSAGE_MAX_LENGTH} characters or fewer`,
+          ),
+      },
+      outputSchema: {
+        outcome: z.enum(["delivered", "queued", "failed"]),
+        detail: z.string(),
+        agentId: z.string(),
+        disposition: z.enum(["turn_started", "out_of_band", "steered", "queued"]).optional(),
+      },
+    },
+    async ({ agentId, message }: { agentId: string; message: string }) => {
+      const { caller, runId } = await requireTeamPeerContext("send_team_message");
+      if (agentId === caller.id) {
+        throw new PaseoToolInputError("You cannot send a team message to yourself");
+      }
+      const target = await loadTeamAgentView(agentId);
+      if (!target || target.internal) {
+        throw new PaseoToolInputError(`Agent ${agentId} not found`);
+      }
+      if (resolveTeamRunId(target) !== runId) {
+        throw new PaseoToolInputError(`Agent ${agentId} is not a member of your team run`);
+      }
+      if (target.archived || agentManager.getAgent(agentId)?.lifecycle === "closed") {
+        throw new PaseoToolInputError(
+          `Agent ${agentId} is archived or closed and cannot receive messages`,
+        );
+      }
+      const failed = (detail: string): PaseoToolResult => ({
+        content: [],
+        structuredContent: ensureValidJson({ outcome: "failed", detail, agentId }),
+      });
+      const admission = teamMessageLimiter.admit({ senderId: caller.id, runId });
+      if (!admission.admitted) {
+        return failed(admission.reason);
+      }
+
+      const role = caller.labels[AGENT_TEAM_ROLE_LABEL]?.trim();
+      const sender = `${caller.title ?? "Teammate"}${role ? ` (${role})` : ""} [agent ${caller.id}]`;
+      const prompt = [
+        `Message from ${sender}:`,
+        "",
+        message,
+        "",
+        `To reply, call send_team_message with agentId "${caller.id}".`,
+      ].join("\n");
+      try {
+        const dispatch = await sendPromptToAgent({
+          agentMessages: agentMessages(),
+          agentManager,
+          agentStorage,
+          agentId,
+          prompt,
+          source: { kind: "agent-message", agentId: caller.id },
+          activeTurnBehavior: "steer",
+          unarchive: false,
+          logger: childLogger,
+        });
+        const { disposition } = dispatch;
+        if (dispatch.disposition === "turn_started") {
+          await waitForAgentRunStartWithTimeout(agentManager, agentId, dispatch.started);
+        }
+        return {
+          content: [],
+          structuredContent: ensureValidJson({
+            ...describeTeamMessageDisposition(disposition),
+            agentId,
+            disposition,
+          }),
+        };
+      } catch (error) {
+        childLogger.warn({ err: error, agentId, senderId: caller.id }, "Team message failed");
+        return failed(error instanceof Error ? error.message : String(error));
+      }
     },
   );
 
@@ -3191,7 +4534,7 @@ function createToolCatalog(
       description:
         "Switch the agent's session mode (plan, bypassPermissions, read-only, auto, etc.).",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
         modeId: z.string(),
       },
       outputSchema: {
@@ -3199,7 +4542,9 @@ function createToolCatalog(
         newMode: z.string(),
       },
     },
-    async ({ agentId, modeId }) => {
+    async ({ agentId: requestedAgentId, modeId }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
+      await callerPolicy.assertSelfWithinCeiling({ agentId, modeId });
       const result = await setAgentModeCommand({ agentManager }, { agentId, modeId });
       return {
         content: [],
@@ -3226,7 +4571,13 @@ function createToolCatalog(
       },
     },
     async () => {
-      const permissions = agentManager.listAgents().flatMap((agent) => {
+      const visibleAgents: ManagedAgent[] = [];
+      for (const agent of agentManager.listAgents()) {
+        if (await callerPolicy.isDescendant({ agentId: agent.id, labels: agent.labels })) {
+          visibleAgents.push(agent);
+        }
+      }
+      const permissions = visibleAgents.flatMap((agent) => {
         const payload = toAgentPayload(agent);
         return payload.pendingPermissions.map((request) => ({
           agentId: agent.id,
@@ -3249,7 +4600,7 @@ function createToolCatalog(
       description:
         "Approve or deny a pending permission request with an AgentManager-compatible response payload.",
       inputSchema: {
-        agentId: z.string(),
+        agentId: AGENT_ID_INPUT_SCHEMA,
         requestId: z.string(),
         response: AgentPermissionResponseSchema,
       },
@@ -3257,7 +4608,9 @@ function createToolCatalog(
         success: z.boolean(),
       },
     },
-    async ({ agentId, requestId, response }) => {
+    async ({ agentId: requestedAgentId, requestId, response }) => {
+      const agentId = await resolveToolAgentId(requestedAgentId);
+      await callerPolicy.assertDescendant({ agentId }, "respond to permissions for");
       await respondToAgentPermission({
         agentManager,
         agentId,
@@ -3272,6 +4625,16 @@ function createToolCatalog(
     },
   );
 
+  registerPluginTools({
+    agentManager,
+    callerAgentId,
+    scope,
+    toolsEnabled: toolsConfig.enabled,
+    allowedPermissions: options.allowedPermissions,
+    tools,
+    builtinNames,
+    policy: options.paseoToolPolicy,
+  });
   return toCatalog();
 }
 
@@ -3310,14 +4673,28 @@ function archiveWorktreeDependencies(
   if (!options.clearWorkspaceArchiving) {
     throw new Error("Workspace archiving clearer is required to archive worktrees");
   }
+  if (!options.assertWorkspaceAutomationAllowed) {
+    throw new Error("Workspace automation gate is required to archive worktrees");
+  }
+  if (!options.isCheckoutUntrusted) {
+    throw new Error("Checkout trust lookup is required to archive worktrees");
+  }
   return {
+    lifecycle: options.lifecycle ?? null,
     paseoHome: options.paseoHome,
     paseoWorktreesBaseRoot: options.worktreesRoot,
+    worktreeManagers: options.worktreeManagers,
+    workspaceArchiveOperations: options.workspaceArchiveOperations,
+    assertWorkspaceAutomationAllowed: options.assertWorkspaceAutomationAllowed,
+    isCheckoutUntrusted: options.isCheckoutUntrusted,
     github: options.github,
     workspaceGitService: options.workspaceGitService,
     agentManager: context.agentManager,
     agentStorage: context.agentStorage,
     findWorkspaceIdForCwd: options.findWorkspaceIdForCwd,
+    ...(options.workspaceRegistry
+      ? { getWorkspace: (workspaceId: string) => options.workspaceRegistry!.get(workspaceId) }
+      : {}),
     listActiveWorkspaces: options.listActiveWorkspaces,
     archiveWorkspaceRecord: options.archiveWorkspaceRecord,
     emitWorkspaceUpdatesForWorkspaceIds: options.emitWorkspaceUpdatesForWorkspaceIds,
@@ -3333,4 +4710,30 @@ function archiveWorktreeDependencies(
       ),
     sessionLogger: context.logger,
   };
+}
+
+async function projectLiveAgentSnapshot(
+  deps: { agentManager: AgentManager; agentStorage: AgentStorage; logger: Logger },
+  agent: ManagedAgent,
+) {
+  const snapshot = await serializeSnapshotWithMetadata(deps.agentStorage, agent, deps.logger);
+  const backgroundWork = deps.agentManager.getAgentBackgroundWorkSummary(agent.id);
+  return {
+    ...snapshot,
+    ...(backgroundWork ? { backgroundWork } : {}),
+    waitingOn: deps.agentManager.getAgentWaitingOn(agent.id),
+  };
+}
+
+function projectStoredAgentSnapshot(
+  deps: { agentManager: AgentManager; providerSnapshotManager: ProviderSnapshotManager },
+  record: StoredAgentRecord,
+) {
+  return buildStoredAgentPayload(
+    record,
+    new Set(deps.providerSnapshotManager.listRegisteredProviderIds()),
+    (provider, own) => deps.agentManager.effectiveOptionsFor(provider, own),
+    deps.agentManager.getAgentBackgroundWorkSummary(record.id),
+    deps.agentManager.getAgentWaitingOn(record.id),
+  );
 }

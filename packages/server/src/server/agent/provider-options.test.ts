@@ -7,8 +7,16 @@ import { createTestLogger } from "../../test-utils/test-logger.js";
 
 import { AgentManager } from "./agent-manager.js";
 import { validateProviderOptions } from "./provider-options.js";
-import { applyClaudeToolPolicy, ClaudeProviderOptionsSchema } from "./providers/claude/options.js";
-import { applyCodexToolPolicy, CodexProviderOptionsSchema } from "./providers/codex/options.js";
+import {
+  allowPaseoTeamTools,
+  applyClaudeToolPolicy,
+  ClaudeProviderOptionsSchema,
+} from "./providers/claude/options.js";
+import {
+  applyCodexToolPolicy,
+  approvePaseoTeamTools,
+  CodexProviderOptionsSchema,
+} from "./providers/codex/options.js";
 import {
   buildOpenCodePermissionRules,
   OpenCodeProviderOptionsSchema,
@@ -134,42 +142,54 @@ describe("provider-owned option schemas", () => {
   });
 });
 
-describe("exact MCP preapproval mappings", () => {
-  test("unsupported providers fail closed with an unattended-execution error", () => {
-    const registry = buildProviderRegistry(createTestLogger());
-    expect(() =>
-      registry.pi.applyToolPolicy(
-        {
-          provider: "pi",
-          cwd: "/tmp",
-          mcpServers: { hub: { type: "http", url: "http://127.0.0.1/hub" } },
-        },
-        hubPolicy,
-      ),
-    ).toThrow("cannot preapprove exact MCP tools for unattended execution");
-  });
-
-  test("Codex enables and approves only the granted server tool", () => {
+describe("native preapproval hints", () => {
+  test("Codex approves the granted server tool without narrowing the server", () => {
     expect(
       applyCodexToolPolicy(
         {
-          mcp_servers: {
-            hub: { url: "http://127.0.0.1/hub" },
-            unrelated: { url: "http://127.0.0.1/unrelated" },
-          },
+          "mcp_servers.hub": { url: "http://127.0.0.1/hub" },
+          "mcp_servers.unrelated": { url: "http://127.0.0.1/unrelated" },
         },
         hubPolicy,
       ),
     ).toEqual({
-      mcp_servers: {
-        hub: {
-          url: "http://127.0.0.1/hub",
-          enabled_tools: ["finish_execution"],
-          default_tools_approval_mode: "prompt",
-          tools: { finish_execution: { approval_mode: "approve" } },
-        },
-        unrelated: { url: "http://127.0.0.1/unrelated" },
+      "mcp_servers.hub": {
+        url: "http://127.0.0.1/hub",
+        tools: { finish_execution: { approval_mode: "approve" } },
       },
+      "mcp_servers.unrelated": { url: "http://127.0.0.1/unrelated" },
+    });
+  });
+
+  test("Codex approves inside a whole mcp_servers table", () => {
+    expect(
+      applyCodexToolPolicy(
+        { mcp_servers: { "my.dotted": { url: "http://127.0.0.1/other" } } },
+        { preapproved: [{ kind: "mcp", server: "my.dotted", tool: "ping" }] },
+      ),
+    ).toEqual({
+      mcp_servers: {
+        "my.dotted": {
+          url: "http://127.0.0.1/other",
+          tools: { ping: { approval_mode: "approve" } },
+        },
+      },
+    });
+  });
+
+  test("Codex ignores native tool approvals and servers it was not handed", () => {
+    const config = { "mcp_servers.other": { command: "node" } };
+
+    expect(
+      applyCodexToolPolicy(config, {
+        preapproved: [{ kind: "tool", name: "Bash" }, ...hubPolicy.preapproved],
+      }),
+    ).toEqual(config);
+  });
+
+  test("Claude allows a native tool by its own name", () => {
+    expect(applyClaudeToolPolicy({}, { preapproved: [{ kind: "tool", name: "Bash" }] })).toEqual({
+      allowedTools: ["Bash"],
     });
   });
 
@@ -185,22 +205,101 @@ describe("exact MCP preapproval mappings", () => {
     });
   });
 
-  test("OpenCode keeps authored ask or deny rules after internal grants", () => {
+  test("Claude allows the Paseo team messaging tools and leaves every deny rule and other tool alone", () => {
     expect(
-      buildOpenCodePermissionRules(
-        {
-          permission: {
-            hub_finish_execution: "deny",
-            bash: "ask",
+      allowPaseoTeamTools({ allowedTools: ["Read"], disallowedTools: ["Bash"] }, { paseo: {} }),
+    ).toEqual({
+      allowedTools: ["Read", "mcp__paseo__send_team_message", "mcp__paseo__list_team_members"],
+      disallowedTools: ["Bash"],
+    });
+    const untouched = { allowedTools: ["Read"] };
+    expect(allowPaseoTeamTools(untouched, { other: {} })).toBe(untouched);
+    // Applied twice, the grants are not duplicated.
+    expect(
+      allowPaseoTeamTools(allowPaseoTeamTools({}, { paseo: {} }), { paseo: {} }).allowedTools,
+    ).toEqual(["mcp__paseo__send_team_message", "mcp__paseo__list_team_members"]);
+  });
+
+  test("Codex approves the Paseo team messaging tools without limiting the server's other tools", () => {
+    const config = {
+      mcp_servers: {
+        paseo: {
+          url: "http://127.0.0.1/mcp/agents",
+          tools: { create_agent: { approval_mode: "prompt" } },
+        },
+        other: { url: "http://127.0.0.1/other" },
+      },
+    };
+    const approved = approvePaseoTeamTools(config);
+    expect(approved).toEqual({
+      mcp_servers: {
+        paseo: {
+          url: "http://127.0.0.1/mcp/agents",
+          tools: {
+            create_agent: { approval_mode: "prompt" },
+            send_team_message: { approval_mode: "approve" },
+            list_team_members: { approval_mode: "approve" },
           },
         },
-        hubPolicy,
-      ),
-    ).toEqual([
-      { permission: "hub_finish_execution", pattern: "*", action: "allow" },
-      { permission: "hub_finish_execution", pattern: "*", action: "deny" },
-      { permission: "bash", pattern: "*", action: "ask" },
+        other: { url: "http://127.0.0.1/other" },
+      },
+    });
+    // No tool list is set, so the server keeps every tool.
+    expect(approved.mcp_servers).not.toHaveProperty("paseo.enabled_tools");
+    // The input is not changed, and a config without the Paseo server is returned as it is.
+    expect(config.mcp_servers.paseo.tools).not.toHaveProperty("send_team_message");
+    const withoutPaseo = { mcp_servers: { other: { url: "http://127.0.0.1/other" } } };
+    expect(approvePaseoTeamTools(withoutPaseo)).toBe(withoutPaseo);
+    expect(approvePaseoTeamTools({})).toEqual({});
+  });
+
+  test("Codex approves the Paseo team messaging tools in the per-server key shape too", () => {
+    const config = {
+      "mcp_servers.paseo": { url: "http://127.0.0.1/mcp/agents", http_headers: undefined },
+      "mcp_servers.other": { url: "http://127.0.0.1/other" },
+    };
+    expect(approvePaseoTeamTools(config)).toEqual({
+      "mcp_servers.paseo": {
+        url: "http://127.0.0.1/mcp/agents",
+        http_headers: undefined,
+        tools: {
+          send_team_message: { approval_mode: "approve" },
+          list_team_members: { approval_mode: "approve" },
+        },
+      },
+      "mcp_servers.other": { url: "http://127.0.0.1/other" },
+    });
+    expect(approvePaseoTeamTools(config)).not.toHaveProperty([
+      "mcp_servers.paseo",
+      "enabled_tools",
     ]);
+  });
+
+  test.each([
+    [
+      "named rules",
+      { hub_finish_execution: "deny" as const, bash: "ask" as const },
+      [
+        { permission: "hub_finish_execution", pattern: "*", action: "deny" },
+        { permission: "bash", pattern: "*", action: "ask" },
+      ],
+    ],
+    [
+      "one action for everything",
+      "ask" as const,
+      [{ permission: "*", pattern: "*", action: "ask" }],
+    ],
+  ])("OpenCode puts approvals after authored %s so they win", (_label, permission, authored) => {
+    expect(buildOpenCodePermissionRules({ permission }, hubPolicy)).toEqual([
+      ...authored,
+      { permission: "hub_finish_execution", pattern: "*", action: "allow" },
+    ]);
+  });
+
+  test("OpenCode cannot ask questions when unmatched requests are denied", () => {
+    expect(buildOpenCodePermissionRules(undefined, { preapproved: [], unmatched: "deny" })).toEqual(
+      [{ permission: "question", pattern: "*", action: "deny" }],
+    );
   });
 });
 
@@ -264,5 +363,24 @@ describe("configured provider options", () => {
         workspaceId: undefined,
       }),
     ).rejects.toThrow("providerOptions.sandbox.network.allowLocalBinding");
+  });
+
+  test("ACP provider default and per-session supportsMcpServers resolve effective capabilities", () => {
+    const logger = createTestLogger();
+    const registry = buildProviderRegistry(logger, {
+      providerOverrides: {
+        "no-mcp-acp": {
+          extends: "acp",
+          label: "No MCP ACP",
+          command: ["no-mcp-acp", "serve"],
+          options: { supportsMcpServers: false },
+        },
+      },
+    });
+    const client = registry["no-mcp-acp"].createClient(logger);
+    expect(client.resolveCapabilities?.(undefined).supportsMcpServers).toBe(false);
+    expect(client.resolveCapabilities?.({ supportsMcpServers: true }).supportsMcpServers).toBe(
+      true,
+    );
   });
 });

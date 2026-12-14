@@ -70,6 +70,41 @@
           },
           "additionalProperties": {}
         },
+        "tools": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "groups": {
+              "type": "object",
+              "properties": {
+                "orchestration": {
+                  "type": "boolean"
+                },
+                "schedules": {
+                  "type": "boolean"
+                },
+                "changeRequests": {
+                  "type": "boolean"
+                },
+                "browser": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "usage": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
         "browserTools": {
           "type": "object",
           "properties": {
@@ -168,6 +203,16 @@
                 },
                 "additionalProperties": {}
               },
+              "options": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "systemPrompt": {
+                "type": "string"
+              },
               "notes": {
                 "type": "string"
               }
@@ -175,6 +220,81 @@
             "required": ["id", "name", "provider"],
             "additionalProperties": {}
           }
+        },
+        "teams": {
+          "description": "Named teams of roles. Each role maps to an agent profile or a provider and model. A chat started with a team is told its roster.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "peerMessaging": {
+                "type": "boolean"
+              },
+              "roles": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "description": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "profile": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "provider": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "model": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "modeId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "thinkingOptionId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "isolation": {
+                      "type": "string",
+                      "enum": ["worktree", "local"]
+                    }
+                  },
+                  "required": ["description"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["roles"],
+            "additionalProperties": false
+          }
+        },
+        "goals": {
+          "type": "object",
+          "properties": {
+            "maxConcurrentRuns": {
+              "description": "Worker runs across all goals at once (default 4). Applied without a restart.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            }
+          },
+          "additionalProperties": false
         },
         "cors": {
           "type": "object",
@@ -195,7 +315,7 @@
               "type": "boolean"
             },
             "requireProtectedSecurity": {
-              "description": "Admit only relay clients that negotiate protected endpoint security (replay protection). Defaults to false; older clients still connect while it is off.",
+              "description": "Admit only relay clients that negotiate protected endpoint security (replay protection). Defaults to true; set to false to allow legacy relay clients.",
               "type": "boolean"
             },
             "endpoint": {
@@ -214,18 +334,19 @@
           "additionalProperties": false
         },
         "serviceProxy": {
+          "description": "Deprecated and ignored. Removed in favor of tunnel providers such as Cloudflare Tunnel and Tailscale Funnel.",
           "type": "object",
           "properties": {
             "enabled": {
-              "description": "Compatibility shim. false suppresses optional service proxy listen/public layers only; localhost proxying remains enabled.",
+              "description": "Deprecated and ignored. Removed in favor of tunnel providers.",
               "type": "boolean"
             },
             "listen": {
-              "description": "Optional service-only listener address. Presence enables the standalone service proxy listener.",
+              "description": "Deprecated and ignored. Removed in favor of tunnel providers.",
               "type": "string"
             },
             "publicBaseUrl": {
-              "description": "Optional public base URL for service host aliases.",
+              "description": "Deprecated and ignored. Removed in favor of tunnel providers.",
               "type": "string",
               "format": "uri"
             }
@@ -481,6 +602,12 @@
                   "required": ["id", "label"]
                 }
               },
+              "shownModels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "disallowedTools": {
                 "type": "array",
                 "items": {
@@ -513,6 +640,12 @@
         "idleRuntimeCleanup": {
           "type": "boolean"
         },
+        "resumeOnStartup": {
+          "type": "boolean"
+        },
+        "resumePrompt": {
+          "type": "string"
+        },
         "catalogRefreshTimeoutMs": {
           "type": "integer",
           "exclusiveMinimum": 0,
@@ -542,6 +675,9 @@
                 "required": ["provider"],
                 "additionalProperties": false
               }
+            },
+            "instructions": {
+              "type": "string"
             }
           },
           "additionalProperties": false

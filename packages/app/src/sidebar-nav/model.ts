@@ -8,7 +8,7 @@ export type SidebarSection = PluginSidebarSection;
  * (Add project and the Hosts, Help and support, Settings icons) is fixed.
  */
 export const BUILTIN_SIDEBAR_ITEM_IDS = {
-  header: ["new-workspace", "history", "search", "schedules"],
+  header: ["new-workspace", "search", "schedules", "goals"],
   footer: ["usage"],
 } as const satisfies Record<SidebarSection, readonly string[]>;
 
@@ -42,9 +42,9 @@ export type SidebarNavItem<Section extends SidebarSection = SidebarSection> =
 
 const BUILTIN_LABEL_KEYS: Record<BuiltinSidebarItemId, string> = {
   "new-workspace": "sidebar.actions.newWorkspace",
-  history: "sidebar.sections.sessions",
   search: "sidebar.sections.search",
   schedules: "sidebar.sections.schedules",
+  goals: "sidebar.sections.goals",
   usage: "sidebar.footer.usage",
 };
 
@@ -53,15 +53,15 @@ export function builtinSidebarNavLabelKey(id: BuiltinSidebarItemId): string {
 }
 
 /**
- * Shortcut action ids (`resolveShortcutKeysForAction`) for the builtins that have one.
+ * Action ids whose shortcut badge the builtins show, for the builtins that have one.
  * Both the sidebar row and the Appearance settings row read the badge from here so the
  * two never disagree about which shortcut belongs to which item.
  */
 const BUILTIN_SHORTCUT_ACTIONS: Record<BuiltinSidebarItemId, string | null> = {
-  "new-workspace": "new-workspace",
-  history: null,
-  search: "toggle-command-center",
+  "new-workspace": "paseo/workspace.new",
+  search: "paseo/command-center.toggle",
   schedules: null,
+  goals: null,
   usage: null,
 };
 
@@ -69,11 +69,8 @@ export function builtinSidebarNavShortcutAction(id: BuiltinSidebarItemId): strin
   return BUILTIN_SHORTCUT_ACTIONS[id];
 }
 
-/** Builtins that start hidden until the user turns them on: the Usage summary is opt-in. */
-const HIDDEN_BY_DEFAULT: ReadonlySet<BuiltinSidebarItemId> = new Set(["usage"]);
-
-function builtinVisibleByDefault(id: BuiltinSidebarItemId): boolean {
-  return !HIDDEN_BY_DEFAULT.has(id);
+function builtinVisibleByDefault(_id: BuiltinSidebarItemId): boolean {
+  return true;
 }
 
 export function pluginSidebarNavKey(

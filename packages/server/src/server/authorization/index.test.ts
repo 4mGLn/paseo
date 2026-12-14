@@ -74,6 +74,19 @@ describe("SessionAuthorization", () => {
     ).toBe(false);
   });
 
+  test("goal management needs automation.manage, like every other goal mutation", () => {
+    const allowed = new SessionAuthorization(["automation.manage"]);
+    const denied = new SessionAuthorization(["hub.execute", "workspace.write"]);
+    for (const name of ["rename", "set_priority", "archive", "unarchive", "delete"] as const) {
+      const request = inboundMessage(`goal.${name}.request`);
+      const response = outboundMessage(`goal.${name}.response`);
+      expect(allowed.allowsInbound(request)).toBe(true);
+      expect(allowed.allowsOutbound(response)).toBe(true);
+      expect(denied.allowsInbound(request)).toBe(false);
+      expect(denied.allowsOutbound(response)).toBe(false);
+    }
+  });
+
   test("Hub can operate ordinary agents and recover workspaces without daemon administration", () => {
     const authorization = new SessionAuthorization(["hub.execute"]);
     for (const type of [
@@ -148,5 +161,50 @@ describe("SessionAuthorization", () => {
   test("permission parsing validates against the shared registry and removes duplicates", () => {
     expect(parseDaemonPermissions(["hub.execute", "hub.execute"])).toEqual(["hub.execute"]);
     expect(() => parseDaemonPermissions(["hub.execution.*"])).toThrow("Invalid daemon permission");
+  });
+
+  test("authorizes agent.queue operations with workspace.read, workspace.write, and hub.execute", () => {
+    const readOnly = new SessionAuthorization(["workspace.read"]);
+    expect(readOnly.allowsInbound(inboundMessage("agent.queue.sync.request"))).toBe(true);
+    expect(readOnly.allowsInbound(inboundMessage("agent.queue.withdraw.request"))).toBe(false);
+    expect(readOnly.allowsInbound(inboundMessage("agent.queue.promote.request"))).toBe(false);
+    expect(readOnly.allowsOutbound(outboundMessage("agent.queue.sync.response"))).toBe(true);
+    expect(readOnly.allowsOutbound(outboundMessage("agent.queue.update"))).toBe(true);
+    expect(readOnly.allowsOutbound(outboundMessage("agent.queue.withdraw.response"))).toBe(false);
+    expect(readOnly.allowsOutbound(outboundMessage("agent.queue.promote.response"))).toBe(false);
+
+    const writer = new SessionAuthorization(["workspace.write"]);
+    expect(writer.allowsInbound(inboundMessage("agent.queue.withdraw.request"))).toBe(true);
+    expect(writer.allowsInbound(inboundMessage("agent.queue.promote.request"))).toBe(true);
+    expect(writer.allowsOutbound(outboundMessage("agent.queue.withdraw.response"))).toBe(true);
+    expect(writer.allowsOutbound(outboundMessage("agent.queue.promote.response"))).toBe(true);
+
+    const hub = new SessionAuthorization(["hub.execute"]);
+    expect(hub.allowsInbound(inboundMessage("agent.queue.withdraw.request"))).toBe(true);
+    expect(hub.allowsInbound(inboundMessage("agent.queue.promote.request"))).toBe(true);
+    expect(hub.allowsOutbound(outboundMessage("agent.queue.withdraw.response"))).toBe(true);
+    expect(hub.allowsOutbound(outboundMessage("agent.queue.promote.response"))).toBe(true);
+  });
+
+  test("requires both daemon.manage and access.manage for daemon.auth.password.set", () => {
+    const daemonOnly = new SessionAuthorization(["daemon.manage"]);
+    expect(daemonOnly.allowsInbound(inboundMessage("daemon.auth.password.set.request"))).toBe(
+      false,
+    );
+    expect(daemonOnly.allowsOutbound(outboundMessage("daemon.auth.password.set.response"))).toBe(
+      false,
+    );
+
+    const accessOnly = new SessionAuthorization(["access.manage"]);
+    expect(accessOnly.allowsInbound(inboundMessage("daemon.auth.password.set.request"))).toBe(
+      false,
+    );
+    expect(accessOnly.allowsOutbound(outboundMessage("daemon.auth.password.set.response"))).toBe(
+      false,
+    );
+
+    const both = new SessionAuthorization(["daemon.manage", "access.manage"]);
+    expect(both.allowsInbound(inboundMessage("daemon.auth.password.set.request"))).toBe(true);
+    expect(both.allowsOutbound(outboundMessage("daemon.auth.password.set.response"))).toBe(true);
   });
 });

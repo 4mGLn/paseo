@@ -5,6 +5,7 @@ import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { getServerId } from "../support/helpers/server-id";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
+import { scrollLiveList } from "../support/helpers/sidebar-archived";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 async function rowTestIds(rows: Locator) {
@@ -34,6 +35,15 @@ async function pressWorkspaceRow(rows: Locator) {
   await expect.poll(() => solidScrimStop.getAttribute("stop-color")).not.toBe(hoverScrimColor);
 }
 
+/**
+ * A press that opens the row. In a folded group led by the open workspace, that row leaves the
+ * lead and the pressed row can move out from under the pointer, so its hover paint is no signal.
+ */
+async function pressOpensWorkspaceRow(rows: Locator) {
+  await rows.page().mouse.down();
+  await expect(rows.nth(0)).toHaveAttribute("aria-selected", "true");
+}
+
 async function quickDragFirstRowAfterSecond(
   rows: Locator,
   pressRow: (rows: Locator) => Promise<void>,
@@ -53,9 +63,16 @@ async function quickDragFirstRowAfterSecond(
   await page.mouse.move(source.x, source.y + 7);
   await expect(trailingScrim).toHaveCount(0);
   await page.mouse.move(target.x, target.y, { steps: 4 });
-  await page.mouse.up();
+  await finishSidebarDrag(page);
 
   await expect.poll(() => rowTestIds(rows)).toEqual([before[1], before[0]]);
+}
+
+async function finishSidebarDrag(page: Page): Promise<void> {
+  await page.mouse.up();
+  // dnd-kit's pointer sensor keeps its document click blocker for 50 ms after drop.
+  // Row order updates before that blocker is removed; wait before the next user action.
+  await page.waitForTimeout(60);
 }
 
 async function dragWithoutReordering(rows: Locator): Promise<void> {
@@ -66,7 +83,7 @@ async function dragWithoutReordering(rows: Locator): Promise<void> {
   await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
   await page.mouse.down();
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 5 });
-  await page.mouse.up();
+  await finishSidebarDrag(page);
   await expect.poll(() => rowTestIds(rows)).toEqual(before);
 }
 
@@ -111,10 +128,14 @@ test("projects and pinned chats reorder while ordinary workspaces stay newest fi
     await firstProject.client.setWorkspacePinned(firstProject.workspaceId, true);
     await secondProject.client.setWorkspacePinned(secondProject.workspaceId, true);
     const secondProjectWorkspaceTestId = `sidebar-workspace-row-${getServerId()}:${secondProject.workspaceId}`;
+    // Both rows also exist in their project groups, so match them only once each pin has
+    // moved its row into the Pinned section.
     await quickDragFirstRowAfterSecond(
-      page.locator(
-        `[data-testid="${firstWorkspaceTestId}"], [data-testid="${secondProjectWorkspaceTestId}"]`,
-      ),
+      page
+        .getByTestId("sidebar-pinned-section")
+        .locator(
+          `[data-testid="${firstWorkspaceTestId}"], [data-testid="${secondProjectWorkspaceTestId}"]`,
+        ),
       pressWorkspaceRow,
     );
   } finally {
@@ -229,7 +250,8 @@ async function expectWorkspaceOrder(rows: Locator, ids: string[]) {
     .toEqual(ids.map((id) => `sidebar-workspace-row-${getServerId()}:${id}`));
 }
 
-async function revealWorkspaces(list: Locator, action: "Show more" | "Show less") {
+/** A group's link reads "Show N more" while rows are hidden and "Show less" once they are not. */
+async function revealWorkspaces(list: Locator, action: `Show ${number} more` | "Show less") {
   await list.getByLabel(action, { exact: true }).click();
 }
 
@@ -268,7 +290,7 @@ async function expectRevealSurvivesSortingAndCollapse(
 ) {
   const { rows, group, project } = compactProjectRows(page, seed);
   const retainedRows = await rows.elementHandles();
-  await revealWorkspaces(group, "Show more");
+  await revealWorkspaces(group, "Show 5 more");
   await expectWorkspaceOrder(rows, ids);
   for (const [index, retained] of retainedRows.entries()) {
     expect(
@@ -304,7 +326,7 @@ async function expectStatusBucketsRetainActiveOverflow(
   const done = page.getByTestId("sidebar-status-group-rows-done");
   const doneRows = done.locator('[data-testid^="sidebar-workspace-row-"]');
   await expect(doneRows).toHaveCount(7);
-  await revealWorkspaces(done, "Show more");
+  await revealWorkspaces(done, "Show 5 more");
   await expect(doneRows).toHaveCount(12);
   await seed.client.sendAgentMessage(agent.id, "status overflow");
   await seed.client.waitForFinish(agent.id, 15_000);
@@ -337,7 +359,7 @@ async function expectStatusBucketsRetainActiveOverflow(
   await Promise.all(activeAgents.map((item) => seed.client.waitForFinish(item.id, 15_000)));
   const attention = page.getByTestId("sidebar-status-group-rows-attention");
   await expect(attention.locator('[data-testid^="sidebar-workspace-row-"]')).toHaveCount(8);
-  await expect(attention.getByLabel("Show more", { exact: true })).toHaveCount(0);
+  await expect(attention.getByLabel(/^Show \d+ more$/)).toHaveCount(0);
   for (const workspaceId of ids.slice(0, 8)) await seed.client.clearWorkspaceAttention(workspaceId);
   await expect(doneRows).toHaveCount(7);
   await selectProjectGrouping(page);
@@ -415,6 +437,92 @@ test("Manual restores pre-beta order and keeps drag order across sorting and rel
     await reconnectSidebar(page);
     await selectWorkspaceSort(page, "Manual");
     await expect.poll(() => rowTestIds(rows)).toEqual(ids);
+  } finally {
+    await seed.cleanup();
+  }
+});
+
+function workspaceRows(page: Page, ids: string[]) {
+  return page.locator(
+    ids.map((id) => `[data-testid="sidebar-workspace-row-${getServerId()}:${id}"]`).join(", "),
+  );
+}
+
+async function openWorkspaceRow(page: Page, workspaceId: string) {
+  await page.getByTestId(`sidebar-workspace-row-${getServerId()}:${workspaceId}`).click();
+  await expect(page).toHaveURL(new RegExp(`/workspace/${workspaceId}`));
+}
+
+test("collapsed groups lead with the open workspace instead of hiding it behind Show more", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { seed, ids } = await seedCompactProject();
+  try {
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await selectWorkspaceSort(page, "Created");
+    const { rows, group } = compactProjectRows(page, seed);
+    await expectWorkspaceOrder(rows, ids.slice(0, 7));
+    await revealWorkspaces(group, "Show 5 more");
+    await openWorkspaceRow(page, ids[9]!);
+    await expectWorkspaceOrder(rows, ids);
+    await revealWorkspaces(group, "Show less");
+    await expectWorkspaceOrder(rows, [ids[9]!, ...ids.slice(0, 7)]);
+    await expect(
+      page.getByTestId(`sidebar-workspace-row-${getServerId()}:${ids[9]!}`),
+    ).toHaveAttribute("aria-selected", "true");
+    await reconnectSidebar(page);
+    await expectWorkspaceOrder(rows, [ids[9]!, ...ids.slice(0, 7)]);
+    await expect(
+      page.getByTestId(`sidebar-workspace-row-${getServerId()}:${ids[9]!}`),
+    ).toHaveAttribute("aria-selected", "true");
+    await openWorkspaceRow(page, ids[2]!);
+    await expectWorkspaceOrder(rows, ids.slice(0, 7));
+    await expect(
+      page.getByTestId(`sidebar-workspace-row-${getServerId()}:${ids[2]!}`),
+    ).toHaveAttribute("aria-selected", "true");
+  } finally {
+    await seed.cleanup();
+  }
+});
+
+test("a Manual drag in a collapsed group keeps the open workspace's saved place", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { seed, ids } = await seedCompactProject();
+  try {
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    const projectKey = projectEquivalenceViewKey(seed.projectKey);
+    await restorePreBetaOrder(
+      page,
+      projectKey,
+      ids.map((id) => `${getServerId()}:${id}`),
+    );
+    await selectWorkspaceSort(page, "Manual");
+    const rows = workspaceRows(page, ids);
+    const toggle = page.getByTestId(`sidebar-project-show-more-${projectKey}`);
+    await expectWorkspaceOrder(rows, ids.slice(0, 7));
+    await toggle.click();
+    await openWorkspaceRow(page, ids[9]!);
+    await toggle.click();
+    await expectWorkspaceOrder(rows, [ids[9]!, ...ids.slice(0, 7)]);
+    // Where the list sits decides whether the grabbed row stays under the pointer once the
+    // promoted row leaves; start from the top rather than wherever the clicks above scrolled it.
+    await scrollLiveList(page, "top");
+    // Grabbing a row opens it on mouse-down, so the promoted workspace returns to its saved place
+    // and the dragged row, already inside the first seven, is the open one.
+    await quickDragFirstRowAfterSecond(
+      workspaceRows(page, [ids[0]!, ids[1]!]),
+      pressOpensWorkspaceRow,
+    );
+    await expectWorkspaceOrder(rows, [ids[1]!, ids[0]!, ...ids.slice(2, 7)]);
+    await reconnectSidebar(page);
+    await expectWorkspaceOrder(rows, [ids[1]!, ids[0]!, ...ids.slice(2, 7)]);
+    await toggle.click();
+    await expectWorkspaceOrder(rows, [ids[1]!, ids[0]!, ...ids.slice(2)]);
   } finally {
     await seed.cleanup();
   }

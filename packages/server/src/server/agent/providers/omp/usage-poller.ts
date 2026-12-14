@@ -1,4 +1,4 @@
-import type { AgentUsage } from "../../agent-sdk-types.js";
+import type { AgentUsage, AgentUsageTotals } from "../../agent-sdk-types.js";
 import type { OmpSessionStats } from "./rpc-types.js";
 
 export interface OmpUsagePollScheduler {
@@ -7,7 +7,8 @@ export interface OmpUsagePollScheduler {
 
 interface OmpUsagePollerOptions {
   readStats(): Promise<OmpSessionStats>;
-  onUsage(usage: AgentUsage, turnId?: string): void;
+  /** Called when usage changes, with the stats it was read from. */
+  onUsage(usage: AgentUsage, turnId: string | undefined, stats: OmpSessionStats): void;
   onPollError(error: unknown): void;
   scheduler?: OmpUsagePollScheduler;
 }
@@ -47,6 +48,18 @@ function toAgentUsage(stats: OmpSessionStats): AgentUsage | undefined {
     totalCostUsd,
     ...(typeof contextWindowMaxTokens === "number" ? { contextWindowMaxTokens } : {}),
     ...(typeof contextWindowUsedTokens === "number" ? { contextWindowUsedTokens } : {}),
+    sessionTotals: toSessionTotals(stats),
+  };
+}
+
+/** The stats count the whole session; cache writes are fresh input. */
+function toSessionTotals(stats: OmpSessionStats): AgentUsageTotals {
+  const tokens = stats.tokens ?? {};
+  return {
+    inputTokens: (tokens.input ?? 0) + (tokens.cacheWrite ?? 0),
+    cachedInputTokens: tokens.cacheRead ?? 0,
+    outputTokens: tokens.output ?? 0,
+    costUsd: stats.cost ?? 0,
   };
 }
 
@@ -93,27 +106,27 @@ export class OmpUsagePoller {
     }
     this.active = false;
     const completionGeneration = this.invalidatePendingWork();
-    let usage: AgentUsage | undefined;
+    let stats: OmpSessionStats;
     try {
-      usage = toAgentUsage(await this.options.readStats());
+      stats = await this.options.readStats();
     } catch {
       return;
     }
     if (this.closed || this.generation !== completionGeneration) {
       return;
     }
-    this.publishUsage(usage, turnId);
+    this.publishUsage(stats, turnId);
   }
 
   async refresh(): Promise<void> {
-    let usage: AgentUsage | undefined;
+    let stats: OmpSessionStats;
     try {
-      usage = toAgentUsage(await this.options.readStats());
+      stats = await this.options.readStats();
     } catch (error) {
       if (!this.closed) this.options.onPollError(error);
       return;
     }
-    if (!this.closed) this.publishUsage(usage);
+    if (!this.closed) this.publishUsage(stats);
   }
 
   close(): void {
@@ -137,9 +150,9 @@ export class OmpUsagePoller {
   }
 
   private async poll(generation: number): Promise<void> {
-    let usage: AgentUsage | undefined;
+    let stats: OmpSessionStats;
     try {
-      usage = toAgentUsage(await this.options.readStats());
+      stats = await this.options.readStats();
     } catch (error) {
       try {
         if (this.active && !this.closed && this.generation === generation) {
@@ -154,7 +167,7 @@ export class OmpUsagePoller {
     }
     try {
       if (this.active && !this.closed && this.generation === generation) {
-        this.publishUsage(usage);
+        this.publishUsage(stats);
       }
     } finally {
       if (this.active && !this.closed && this.generation === generation) {
@@ -171,10 +184,10 @@ export class OmpUsagePoller {
     return usage;
   }
 
-  private publishUsage(usage: AgentUsage | undefined, turnId?: string): void {
-    const changedUsage = this.takeChangedUsage(usage);
+  private publishUsage(stats: OmpSessionStats, turnId?: string): void {
+    const changedUsage = this.takeChangedUsage(toAgentUsage(stats));
     if (changedUsage) {
-      this.options.onUsage(changedUsage, turnId);
+      this.options.onUsage(changedUsage, turnId, stats);
     }
   }
 }
