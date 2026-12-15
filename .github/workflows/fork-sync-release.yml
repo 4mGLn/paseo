@@ -6,7 +6,8 @@ name: Fork Sync Release
 # in this fork.
 #
 # Jobs: sync (merge and decide, hands the merge commit over as a git bundle),
-# build (matrix per OS), publish (push the merge, create the release).
+# build (Linux and Windows), publish (push the merge, create the release),
+# build-macos and attach-macos (add the macOS files to that release when they build).
 #
 # GitHub runs `schedule` triggers only from the repository default branch, so
 # FORK_BRANCH is the default branch, main. Conflicts are never resolved
@@ -216,18 +217,6 @@ jobs:
               packages/desktop/release/*.AppImage
               packages/desktop/release/*.blockmap
               packages/desktop/release/latest-linux.yml
-          - name: macos-arm64
-            runner: macos-15
-            # 4096 (upstream's macos-14 value) ran Metro out of memory on this tree.
-            node_heap_mb: 8192
-            full_checks: false
-            # Unsigned: no identity, no notarization (electron-builder.yml enables both).
-            build_args: --mac --arm64 -c.mac.identity=null -c.mac.notarize=false
-            assets: |
-              packages/desktop/release/*.dmg
-              packages/desktop/release/*.zip
-              packages/desktop/release/*.blockmap
-              packages/desktop/release/latest-mac.yml
           - name: windows-x64
             runner: windows-latest
             node_heap_mb: 8192
@@ -237,7 +226,7 @@ jobs:
               packages/desktop/release/*.exe
               packages/desktop/release/*.blockmap
               packages/desktop/release/latest.yml
-    steps:
+    steps: &build_steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.FORK_BRANCH }}
@@ -312,6 +301,33 @@ jobs:
           path: ${{ matrix.assets }}
           if-no-files-found: error
           retention-days: 7
+
+  # macOS runners are often unavailable, so this build does not gate the release.
+  # attach-macos adds its files afterwards; "Re-run failed jobs" adds them later.
+  build-macos:
+    needs: sync
+    if: needs.sync.outputs.release == 'true'
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - name: macos-arm64
+            runner: macos-15
+            # 4096 (upstream's macos-14 value) ran Metro out of memory on this tree.
+            node_heap_mb: 8192
+            full_checks: false
+            # Unsigned: no identity, no notarization (electron-builder.yml enables both).
+            build_args: --mac --arm64 -c.mac.identity=null -c.mac.notarize=false
+            assets: |
+              packages/desktop/release/*.dmg
+              packages/desktop/release/*.zip
+              packages/desktop/release/*.blockmap
+              packages/desktop/release/latest-mac.yml
+    steps: *build_steps
 
   publish:
     needs: [sync, build]
@@ -420,3 +436,26 @@ jobs:
       - name: Fail run when the push was rejected
         if: steps.push.outputs.push_failed == 'true'
         run: exit 1
+
+  attach-macos:
+    needs: [sync, publish, build-macos]
+    if: needs.sync.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Download macOS files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-macos-arm64
+          path: ${{ runner.temp }}/release
+
+      - name: Add macOS files to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.sync.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" "$RUNNER_TEMP"/release/* --repo "$GITHUB_REPOSITORY" --clobber
