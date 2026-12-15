@@ -316,7 +316,7 @@ jobs:
       matrix:
         include:
           - name: macos-arm64
-            runner: macos-15
+            runner: macos-26
             # 4096 (upstream's macos-14 value) ran Metro out of memory on this tree.
             node_heap_mb: 8192
             full_checks: false
