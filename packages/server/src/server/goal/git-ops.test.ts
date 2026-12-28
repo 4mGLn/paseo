@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Goal } from "@getpaseo/protocol/goal/types";
@@ -20,7 +20,7 @@ describe("git ops against real repositories", () => {
   let work: string;
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), "paseo-git-ops-"));
+    root = await createTempDir("paseo-git-ops-", { cleanup: "manual" });
     repo = join(root, "repo");
     execFileSync("git", ["init", "-b", "main", repo], { stdio: "pipe" });
     git(repo, "config", "user.email", "test@example.com");
@@ -34,7 +34,7 @@ describe("git ops against real repositories", () => {
     git(repo, "worktree", "add", "-b", "task/work", work);
   });
   afterEach(async () => {
-    await rm(root, { recursive: true, force: true });
+    await removeTempDir(root);
   });
 
   test("capture commits uncommitted work and reports explicit commits and files", async () => {
@@ -391,7 +391,7 @@ describe("git ops against real repositories", () => {
       expect(await integrationProblem(goalAt(recorded), port)).toContain(
         `is at ${moved}, but the goal recorded ${recorded} on goal/integration`,
       );
-      await rm(integration, { recursive: true, force: true });
+      await removeTempDir(integration);
       expect(await integrationProblem(goalAt(recorded), port)).toContain(
         `The integration worktree ${integration} is missing. Recreate it on its branch: git -C ${repo} worktree prune && git -C ${repo} worktree add ${integration} goal/integration`,
       );

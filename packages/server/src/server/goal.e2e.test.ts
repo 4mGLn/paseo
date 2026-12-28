@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { createTempDir, removeTempDir } from "../test-utils/temp-dir.js";
 import path from "node:path";
 import type { GoalConfig } from "@getpaseo/protocol/goal/types";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -18,7 +17,7 @@ let root: string;
 const open: { daemon: TestPaseoDaemon; client: DaemonClient }[] = [];
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(tmpdir(), "paseo-goal-e2e-"));
+  root = await createTempDir("paseo-goal-e2e-", { cleanup: "manual" });
 });
 
 afterEach(async () => {
@@ -26,7 +25,7 @@ afterEach(async () => {
     await client.close().catch(() => undefined);
     await daemon.close();
   }
-  await rm(root, { recursive: true, force: true });
+  await removeTempDir(root);
 });
 
 // Built-in providers without a fake client would probe real binaries on this machine. Copilot's
@@ -635,7 +634,7 @@ test("creating a goal fails at once for a directory that is not a git repository
 test("creating a goal checks a role's thinking option against the provider's model catalog", async () => {
   const repo = createGitRepo(root);
   const client = await boot();
-  // The fake codex catalog's default model lists no thinking options.
+  // The fake Codex model supports low and high thinking.
   await expect(
     client.goalCreate({
       goalId: "g1",
@@ -645,7 +644,7 @@ test("creating a goal checks a role's thinking option against the provider's mod
       config: managedConfig(repo, { workerThinking: "max" }),
     }),
   ).rejects.toThrow(
-    /workerThinking "max" is not a thinking option of codex\/.+ Available: \(none\)/,
+    /workerThinking "max" is not a thinking option of codex\/.+ Available: low, high/,
   );
   expect((await client.goalList()).goals).toEqual([]);
 }, 30_000);

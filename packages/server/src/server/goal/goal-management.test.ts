@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdir, readdir } from "node:fs/promises";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Goal, GoalEvent } from "@getpaseo/protocol/goal/types";
 import { GoalEventLog } from "./event-log.js";
@@ -148,10 +147,10 @@ describe("goal management in the service and store", () => {
   let dir: string;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), "paseo-goal-mgmt-"));
+    dir = await createTempDir("paseo-goal-mgmt-", { cleanup: "manual" });
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   });
 
   async function open() {
@@ -314,7 +313,7 @@ describe("goal management in the Manager", () => {
   });
 
   test("a worktree with uncommitted changes is left in place and reported", async () => {
-    const repo = await mkdtemp(join(tmpdir(), "paseo-goal-repo-"));
+    const repo = await createTempDir("paseo-goal-repo-", { cleanup: "manual" });
     try {
       env.script([task("a")]);
       const { store, manager, service } = await env.boot();
@@ -334,7 +333,7 @@ describe("goal management in the Manager", () => {
       });
       expect(env.harness.archived).not.toContain(integration.workspaceId);
     } finally {
-      await rm(repo, { recursive: true, force: true });
+      await removeTempDir(repo);
     }
   });
 

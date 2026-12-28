@@ -50,7 +50,7 @@ test("lists each role with the exact create_agent parameters and the delegation 
       "Rules:",
       "- Give each helper a self-contained prompt: the goal, the relevant files, the constraints, and what to report back. Helpers do not see this conversation.",
       "- When a role sets no modeId and its provider differs from yours, pass settings.modeId; inspect_provider lists the modes.",
-      "- Use wait_for_agent when you need a helper's result before you continue. Keep notifyOnFinish on and keep working when you don't.",
+      "- Use wait_for_agent when you need a helper's result before you continue. Keep subscribe enabled and keep working when you don't.",
       "- Keep the labels shown above: the paseo.team-role label is how teammates see each helper's role.",
       "- You stay responsible for the outcome: check each helper's result before you rely on it, and integrate it yourself.",
     ].join("\n"),

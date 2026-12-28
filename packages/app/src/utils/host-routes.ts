@@ -45,12 +45,16 @@ function encodeSegment(value: string): string {
   return encodeURIComponent(value);
 }
 
-function decodeSegment(value: string): string {
+export function decodeHostRouteSegment(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {
     return value;
   }
+}
+
+function decodeSegment(value: string): string {
+  return decodeHostRouteSegment(value);
 }
 
 function toBase64UrlNoPad(input: string): string {
@@ -433,6 +437,8 @@ interface NewWorkspaceRouteOptions {
   displayName?: string;
   projectId?: string;
   draftId?: string;
+  /** Starts the workspace with no project. */
+  noProject?: boolean;
 }
 
 function buildNewWorkspaceSearch(options: NewWorkspaceRouteOptions): string {
@@ -452,6 +458,9 @@ function buildNewWorkspaceSearch(options: NewWorkspaceRouteOptions): string {
   }
   if (options.draftId) {
     params.set("draftId", options.draftId);
+  }
+  if (options.noProject) {
+    params.set("noProject", "1");
   }
   return params.toString();
 }
@@ -521,6 +530,7 @@ export const HOST_SECTION_SLUGS = [
   "terminals",
   "plugins",
   "devices",
+  "mcp-server",
   "daemon",
 ] as const;
 

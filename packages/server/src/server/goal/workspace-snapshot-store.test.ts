@@ -1,5 +1,5 @@
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, writeFile } from "node:fs/promises";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { WorkspaceSnapshotStore } from "./workspace-snapshot-store.js";
@@ -7,9 +7,9 @@ import { WorkspaceSnapshotStore } from "./workspace-snapshot-store.js";
 describe("WorkspaceSnapshotStore", () => {
   let dir = "";
   beforeEach(async () => {
-    dir = await mkdtemp(path.join(tmpdir(), "paseo-snapshots-"));
+    dir = await createTempDir("paseo-snapshots-", { cleanup: "manual" });
   });
-  afterEach(() => rm(dir, { recursive: true, force: true }));
+  afterEach(() => removeTempDir(dir));
 
   test("a snapshot survives a new store over the same directory, until removed", async () => {
     await new WorkspaceSnapshotStore(dir).save("g1", "t1-a1", { "a.ts": "h1", "b.ts": "" });

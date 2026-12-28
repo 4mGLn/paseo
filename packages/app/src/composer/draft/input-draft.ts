@@ -70,6 +70,7 @@ export interface AgentInputDraft {
   textSource: ComposerTextSource;
   editText: (text: string) => void;
   replaceText: (text: string) => void;
+  restoreIfEmpty: (draft: DraftInput) => boolean;
   textReplacement: TextReplacement;
   attachments: UserComposerAttachment[];
   setAttachments: (updater: AttachmentUpdater) => void;
@@ -180,6 +181,15 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     (nextText: string) => {
       useDraftStore.getState().editDraftText({ draftKey, text: nextText });
       publishTextReplacement("replace", nextText);
+    },
+    [draftKey, publishTextReplacement],
+  );
+
+  const restoreIfEmpty = useCallback(
+    (draft: DraftInput) => {
+      if (!useDraftStore.getState().restoreDraftInputIfEmpty({ draftKey, draft })) return false;
+      if (draft.text.length > 0) publishTextReplacement("replace", draft.text);
+      return true;
     },
     [draftKey, publishTextReplacement],
   );
@@ -402,6 +412,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     textSource,
     editText,
     replaceText,
+    restoreIfEmpty,
     textReplacement,
     attachments,
     setAttachments,

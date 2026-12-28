@@ -1,5 +1,5 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 import { join } from "node:path";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -29,11 +29,11 @@ describe("GoalSession", () => {
   let emitted: SessionOutboundMessage[];
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), "paseo-goal-session-"));
+    dir = await createTempDir("paseo-goal-session-", { cleanup: "manual" });
     emitted = [];
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   });
 
   async function openSession(

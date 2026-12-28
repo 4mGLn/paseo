@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { detectGitButler } from "./gitbutler.js";
@@ -51,7 +51,7 @@ describe("workspace commits in a plain git repository", () => {
   const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
   beforeEach(() => {
-    cwd = mkdtempSync(path.join(tmpdir(), "paseo-plain-git-"));
+    cwd = createTempDirSync("paseo-plain-git-", { cleanup: "manual" });
     git("init", "-q", "-b", "work");
     git("config", "user.email", "t@example.com");
     git("config", "user.name", "t");
@@ -59,7 +59,7 @@ describe("workspace commits in a plain git repository", () => {
     git("add", ".");
     git("commit", "-q", "-m", "base");
   });
-  afterEach(() => rmSync(cwd, { recursive: true, force: true }));
+  afterEach(() => removeTempDirSync(cwd));
 
   test("commits the task's files on the current branch and leaves earlier edits alone", async () => {
     writeFileSync(path.join(cwd, "base.txt"), "my edit\n");

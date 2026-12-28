@@ -1,6 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { ownerRequest } from "./test-utils/owner-request.js";
+import { createTempDirSync, removeTempDirSync } from "../test-utils/temp-dir.js";
 import { experimental_createMCPClient } from "ai";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -35,7 +34,7 @@ let cwd: string;
 let sessionConfigs: AgentSessionConfig[];
 
 beforeEach(async () => {
-  cwd = mkdtempSync(path.join(tmpdir(), "paseo-agent-teams-"));
+  cwd = createTempDirSync("paseo-agent-teams-", { cleanup: "manual" });
   sessionConfigs = [];
   daemon = await createTestPaseoDaemon({
     agentClients: createTestAgentClients({
@@ -54,7 +53,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await client.close().catch(() => undefined);
   await daemon.close();
-  rmSync(cwd, { recursive: true, force: true });
+  removeTempDirSync(cwd);
 });
 
 test("the host advertises teams and lists them resolved against agent profiles", async () => {
@@ -154,7 +153,8 @@ test("helpers the team chat creates do not inherit the team", async () => {
     team: "full-stack",
   });
   const transport = new StreamableHTTPClientTransport(
-    new URL(`http://127.0.0.1:${daemon.port}/mcp/agents?callerAgentId=${chat.id}`),
+    new URL(`http://127.0.0.1:${daemon.port}/_internal/mcp/agents?callerAgentId=${chat.id}`),
+    { requestInit: ownerRequest(daemon.ownerEndpoint!) },
   );
   const mcp = await experimental_createMCPClient({ transport });
   try {
@@ -169,7 +169,7 @@ test("helpers the team chat creates do not inherit the team", async () => {
         provider: "codex/impl-model",
         initialPrompt: "say done",
         settings: { modeId: "full-access" },
-        notifyOnFinish: false,
+        subscribe: false,
       },
     });
     expect(result.isError).toBe(false);
@@ -194,7 +194,10 @@ test("team run members message each other through the daemon", async () => {
   const connect = async (callerAgentId: string) => {
     const mcp = await experimental_createMCPClient({
       transport: new StreamableHTTPClientTransport(
-        new URL(`http://127.0.0.1:${daemon.port}/mcp/agents?callerAgentId=${callerAgentId}`),
+        new URL(
+          `http://127.0.0.1:${daemon.port}/_internal/mcp/agents?callerAgentId=${callerAgentId}`,
+        ),
+        { requestInit: ownerRequest(daemon.ownerEndpoint!) },
       ),
     });
     const callTool = Reflect.get(mcp, "callTool").bind(mcp) as (input: {
@@ -211,7 +214,7 @@ test("team run members message each other through the daemon", async () => {
         title: "Reviewer",
         provider: "claude/research-model",
         initialPrompt: "say done",
-        notifyOnFinish: false,
+        subscribe: false,
         labels: { "paseo.team-role": "reviewer" },
       },
     });

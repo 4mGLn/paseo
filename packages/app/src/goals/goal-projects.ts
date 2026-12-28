@@ -61,6 +61,7 @@ export function buildGoalProjectOptions(source: GoalProjectSource): GoalProjectO
     });
   }
   for (const workspace of source.workspaces) {
+    if (workspace.projectId === null) continue;
     const option = byId.get(workspace.projectId);
     if (!option) {
       continue;

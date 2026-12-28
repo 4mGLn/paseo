@@ -1,6 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import type { GoalSummary } from "@getpaseo/protocol/goal/types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { GoalEventLog } from "./event-log.js";
@@ -51,7 +49,7 @@ describe("GoalUpdatePublisher", () => {
   let publisher: GoalUpdatePublisher;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), "paseo-goal-updates-"));
+    dir = await createTempDir("paseo-goal-updates-", { cleanup: "manual" });
     const log = new GoalEventLog({ dir });
     service = new GoalService(new GoalStore(log), log);
     await service.start();
@@ -68,7 +66,7 @@ describe("GoalUpdatePublisher", () => {
   });
   afterEach(async () => {
     publisher.stop();
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   });
 
   test("sends a change at once, then folds a burst into one push of the latest state", async () => {

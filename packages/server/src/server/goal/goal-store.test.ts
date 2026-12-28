@@ -1,5 +1,5 @@
-import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { appendFile, readFile } from "node:fs/promises";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { GoalEventInput, TaskSpec } from "@getpaseo/protocol/goal/types";
@@ -24,10 +24,10 @@ describe("goal event log and store", () => {
   let dir: string;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), "paseo-goal-"));
+    dir = await createTempDir("paseo-goal-", { cleanup: "manual" });
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   });
 
   function open() {

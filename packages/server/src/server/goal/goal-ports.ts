@@ -562,7 +562,7 @@ export function createGoalAgentPort(deps: GoalPortDeps): ManagerAgentPort {
         unattended,
         ...(mode ? { mode } : {}),
         promptFailure: "return-error",
-        notifyOnFinish: false,
+        subscribe: false,
       });
       // What the provider reports once the session is up, else what was asked for.
       const thinking =
